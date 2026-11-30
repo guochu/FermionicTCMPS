@@ -400,3 +400,65 @@ end
     end
     @test obs[1] < 5e-3 && obs[2] < 5e-3
 end
+
+using LinearAlgebra: tr
+
+"dense spin-resolved GF of the density-matrix route on the star chain:
+G^> = −i Tr[d(t)d†ρ0], G^< = +i Tr[ρ0d†d(t)] with d(t) = U†dU"
+function _dense_dm_gf(H, diag0, times; imp, spin)
+    lo = spin === :up ? _LOC.cup : _LOC.cdn
+    L = round(Int, log(4, size(H, 1)))
+    d = _kron3(_suffix_id(imp - 1), lo, _suffix_id(L - imp))
+    ρ0 = diagm(diag0)
+    E, V = eigen(Hermitian(Matrix(H)))
+    gt = zeros(ComplexF64, length(times))
+    lt = zeros(ComplexF64, length(times))
+    for (i, t) in enumerate(times)
+        U = V * diagm(exp.(.-im .* E .* t)) * V'
+        gt[i] = -im * tr(d * U * (d' * ρ0) * U')
+        lt[i] = im * tr((U * ρ0 * d') * U' * d)
+    end
+    return gt, lt
+end
+
+@testset "DM GF dense anchor" begin
+    Random.seed!(9112026)
+    ws = [0.4]; fs = [0.55]
+    x = SISBD(discretefermionicvacuum(ws, fs; μ = 0.0); U = 1.7, εd = 0.2, J = 1.1)
+    vs = FermionicTCMPS.spectrumcouplings(x.bath.f)
+    H = _dense_star_hamiltonian(ws, x.J .* vs; εd = x.εd, U = x.U)
+    δt = 0.01
+    times = [0.05, 0.1, 0.2, 0.3]
+    trunc = truncdimcutoff(D = 256, ϵ = 1.0e-13, add_back = FermionicTCMPS.MIND)
+    for (iu, id) in ((0, 1), (1, 0))
+        gt_d = zeros(ComplexF64, length(times))
+        lt_d = zeros(ComplexF64, length(times))
+        for spin in (:up, :down)
+            g1, l1 = _dense_dm_gf(H, _dense_rho0_diag([0.0], iu, id), times; imp = 1, spin)
+            gt_d .+= g1; lt_d .+= l1
+        end
+        gt, lt = dm_gf_greater_lesser_t(x, times; imp_up = iu, imp_down = id, δt, trunc)
+        eg = maximum(abs.(gt .- gt_d))
+        el = maximum(abs.(lt .- lt_d))
+        println("   imp=($iu,$id): |Δgt| = ", eg, "   |Δlt| = ", el)
+        # gt carries the two-site TDVP seeding drag (~2.5e-4 here); the lt
+        # sandwich is MACHINE exact on this class (observed 1e-15: the
+        # col-inserted state's evolution stays exactly representable), pinned
+        # at 1e-10 to keep the gate structural rather than accidental
+        @test eg < 2e-3
+        @test el < 1e-10
+    end
+end
+
+@testset "DM GF cross-check vs thermo-field route" begin
+    # K=1 vacuum hot impurity: both GF routes on the same physical model
+    x = SISBD(discretefermionicvacuum([0.4], [0.55]; μ = 0.0); U = 1.7, εd = 0.2, J = 1.1)
+    δt = 0.01
+    times = [0.05, 0.1, 0.15, 0.2]
+    gt_dm, lt_dm = dm_gf_greater_lesser_t(x, times; imp_up = 1, imp_down = 0, δt)
+    gt_tfd, lt_tfd = gf_greater_lesser_t(x, times; imp_up = 1, imp_down = 0, δt)
+    println("   GF cross: |Δgt| = ", maximum(abs.(gt_dm .- gt_tfd)),
+            "   |Δlt| = ", maximum(abs.(lt_dm .- lt_tfd)))
+    @test maximum(abs.(gt_dm .- gt_tfd)) < 2e-3
+    @test maximum(abs.(lt_dm .- lt_tfd)) < 1e-10
+end

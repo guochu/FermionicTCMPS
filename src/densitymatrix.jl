@@ -425,3 +425,190 @@ function dm_bath_occupation_op(x::Union{SISBD,SIDBD}, k::Int; spin::Symbol = :up
     amps = spin === :up ? _n_up : _n_down
     return site_operator_mpo(dm_chain_spec(x).spaces, row, amps)
 end
+
+# ---------------- Green's functions ----------------
+
+"""
+    _dm_insert(x, ψ::DMRG.MPS, side::Symbol, spin::Symbol) -> DMRG.MPS
+
+Mechanically apply an impurity subchain operator to a doubled-chain MPS:
+`side = :row` inserts the row-subchain creator c̃†_{dσ} at the impurity row
+site, `side = :col` the col-subchain annihilator c̃_{dσ} at the impurity col
+site — exactly the operators the GF sandwiches need (G^> inserts d† on the
+row side of ρ0, G^< inserts d on the col side, and the G^< bra re-inserts d†
+on the row side of the pairing state).
+
+Sign structure: the subchain string (parities on same-family sites strictly
+left of the insertion site) is applied FIRST, as plain diagonal site factors —
+per fusion tree (−1)^{|phys charge|}, tree-local and unambiguous (the string
+parity is NOT readable from the bond charge on the doubled chain: one ql
+sector mixes row/col distributions). The insertion site then takes the bare
+table amplitude, with its occupation and all downstream bonds shifted by the
+operator charge. Mirrors the thermo-field `_apply_dag` surgery otherwise.
+"""
+function _dm_insert(x::Union{SISBD,SIDBD}, ψ::DMRG.MPS, side::Symbol, spin::Symbol)
+    (side === :row || side === :col) || throw(ArgumentError("side must be :row or :col"))
+    (spin === :up || spin === :down) || throw(ArgumentError("spin must be :up or :down"))
+    spec = dm_chain_spec(x)
+    L = length(spec.kinds)
+    site = side === :row ? spec.imp_site : spec.imp_site + 1
+    tbl = side === :row ? (spin === :up ? _adag_up : _adag_down) :
+          (spin === :up ? _a_up : _a_down)
+    deltas = Charge[_add(p.first[1], (-p.first[2][1], -p.first[2][2])) for p in tbl]
+    isempty(deltas) && error("empty insertion table")
+    all(==(deltas[1]), deltas) || error("insertion table is not charge-pure")
+    q_d = deltas[1]
+    lookup = Dict(_sector((q1, q2)) => (q1, q2) for q1 in 0:L for q2 in 0:L)
+
+    B = DMRG.MPSBondTensor{spacetype(ψ[1])}
+    sv = Vector{Union{Missing,B}}(missing, length(ψ))
+    φ = DMRG.MPS(deepcopy(ψ.data), sv)     # strip canonical bond tensors
+    # step 1: subchain-string parities on same-family sites strictly left
+    for k in 1:(site - 1)
+        (side === :row ? isodd(k) : iseven(k)) || continue
+        T = φ[k]
+        T2 = zero(T)
+        for (f1, f2) in fusiontrees(T)
+            p = _charge_of(f1.uncoupled[2], lookup)
+            T2[f1, f2] = (isodd(p[1] + p[2]) ? -1.0 : 1.0) .* T[f1, f2]
+        end
+        φ[k] = T2
+    end
+    # step 2: bare insertion at `site` with the downstream charge shift
+    for k in site:length(ψ)
+        T = φ[k]
+        lft = k > site ? _shifted_space(space(T, 1), q_d, lookup) : space(T, 1)
+        rgt = _shifted_space(space(T, 3), q_d, lookup)
+        T2 = zeros(ComplexF64, lft ⊗ space(T, 2) ← rgt)
+        dst = Dict{Tuple{Charge,Charge,Charge},Any}()
+        for (f1, f2) in fusiontrees(T2)
+            dst[(_charge_of(f1.uncoupled[1], lookup), _charge_of(f1.uncoupled[2], lookup),
+                 _charge_of(f2.uncoupled[1], lookup))] = (f1, f2)
+        end
+        for (f1, f2) in fusiontrees(T)
+            ql = _charge_of(f1.uncoupled[1], lookup)
+            p = _charge_of(f1.uncoupled[2], lookup)
+            cr = _charge_of(f2.uncoupled[1], lookup)
+            ql2 = k > site ? _add(ql, q_d) : ql
+            p2 = k == site ? _add(p, q_d) : p
+            val = T[f1, f2]
+            if k == site
+                a = _amplitude(tbl, p2, p)
+                (a === nothing || iszero(a)) && continue
+                val = a .* val
+            end
+            d = get(dst, (ql2, p2, _add(cr, q_d)), nothing)
+            d === nothing && continue
+            T2[d...] .= val
+        end
+        φ[k] = T2
+    end
+    return φ
+end
+
+"""
+    dm_gf_greater_lesser_t(x, times; imp_up=0, imp_down=0, δt, trunc) -> (gt, lt)
+
+Spin-summed real-time impurity Green's function of the density-matrix route,
+G^>(t) = −i⟨d(t)d†(0)⟩ and G^<(t) = +i⟨d†(0)d(t)⟩, from the exact operator
+identities
+    G^>(t) = −i ⟨I_vec| d̂_row e^{−iLt} (d̂†_row ρ̂0) ,
+    G^<(t) = +i ⟨I_vec| d̂_row e^{−iLt} (d̂_col ρ̂0) ,
+with d̂_row/d̂_col the row/col subchain lifts at the impurity pair. L annihilates
+the pairing state (Tr[Hρ] − Tr[ρH] = 0), so the sandwich pairs the STATIC
+identity-pairing sectors with FORWARD-evolved inserted states (the
+e^{−iLt} of the identity is the plain Liouville evolution); per ρ0-sector j the contraction reads
+⟨d†-inserted Î_j | χ̂_j(t)⟩ and ⟨d†-inserted Î_{j'} | η̂_j(t)⟩ with j' the
+annihilated-charge pairing sector (the transposed right-insertion shifts the
+doubled charge by −q, so j' carries 2(q_j − q) — the analogue of the
+thermo-field route's `qeta` bookkeeping). Sectors whose insertion annihilates
+ρ0 contribute zero. `times` must be sorted, non-negative and on the δt grid.
+The scheme inherits the two-site TDVP seeding drag documented for the
+thermo-field route.
+"""
+function dm_gf_greater_lesser_t(x::Union{SISBD,SIDBD}, times::AbstractVector{<:Real};
+                                imp_up::Int = 0, imp_down::Int = 0, δt::Real,
+                                trunc::Union{Nothing,DMRG.TruncationDimCutoff} = nothing)
+    steps = round.(Int, times ./ δt)
+    all(abs(s * δt - t) ≤ 1e-8 * max(1.0, abs(t)) for (s, t) in zip(steps, times)) ||
+        throw(ArgumentError("times must lie on the δt grid"))
+    (issorted(times) && first(times) ≥ 0) || throw(ArgumentError("times must be sorted and non-negative"))
+
+    h = liouvillian_mpo(x)
+    ρ0 = rho0_state(x; imp_up, imp_down)
+    pair = pairing_state(x)
+    efftrunc = trunc === nothing ? truncdimcutoff(D = 256, ϵ = 1.0e-10, add_back = MIND) : trunc
+    alg = _tdvp2(δt, efftrunc)           # the identity evolves the inserted states FORWARD:
+                                         # e^{−iLt} (same sign as the state evolution)
+
+    # GF channels: per spin, the surviving insertions with their static bras
+    #   gt: ket = row d† ρ0-comp j  (charge 2q_j + q),  bra = row d† pair-comp j
+    #       (charge 2q_j + q)  → same-charge dot, weight √(μ_j ν_j)
+    #   lt: ket = col d ρ0-comp j   (charge 2q_j − q),  bra = row d† pair-comp j'
+    #       with 2q_{j'} = 2q_j − 2q  (charge 2q_j − q)  → weight √(μ_{j'} ν_j)
+    channels = []
+    for spin in (:up, :down)
+        occ = spin === :up ? imp_up : imp_down
+        qd = spin === :up ? (1, 0) : (0, 1)
+        if occ == 0                       # creation survives: G^> channel
+            ket = SectorSumState([_dm_insert(x, c, :row, spin) for c in ρ0.comps],
+                                 ρ0.weights, [_add(q, qd) for q in ρ0.charges], ρ0.phase)
+            bras = Any[]
+            comps = Int[]
+            braws = Float64[]
+            for (j, q) in enumerate(ρ0.charges)
+                jb = findfirst(==(q), pair.charges)
+                jb === nothing && continue
+                push!(bras, _dm_insert(x, pair.comps[jb], :row, spin))
+                push!(comps, j)
+                push!(braws, sqrt(pair.weights[jb] * ρ0.weights[j]))
+            end
+            push!(channels, (kind = :gt, ket = ket, bras = bras, braws = braws, comps = comps))
+        end
+        if occ == 1                       # annihilation survives: G^< channel
+            ket = SectorSumState([_dm_insert(x, c, :col, spin) for c in ρ0.comps],
+                                 ρ0.weights, [_add(q, (-qd[1], -qd[2])) for q in ρ0.charges], ρ0.phase)
+            bras = Any[]
+            comps = Int[]
+            braws = Float64[]
+            for (j, q) in enumerate(ρ0.charges)
+                jprime = findfirst(==(q .- (2 .* qd)), pair.charges)
+                jprime === nothing && continue   # annihilated charge not in the pairing: no pairing
+                push!(bras, _dm_insert(x, pair.comps[jprime], :row, spin))
+                push!(comps, j)
+                push!(braws, sqrt(pair.weights[jprime] * ρ0.weights[j]))
+            end
+            push!(channels, (kind = :lt, ket = ket, bras = bras, braws = braws, comps = comps))
+        end
+    end
+    gt = zeros(ComplexF64, length(times))
+    lt = zeros(ComplexF64, length(times))
+    isempty(channels) && return gt, lt
+
+    # evolve every inserted component forward in lockstep
+    caches = Any[Any[environments(h, c) for c in ch.ket.comps] for ch in channels]
+
+    prev = 0
+    for (i, n) in enumerate(steps)
+        for _ in (prev + 1):n
+            foreach(chc -> foreach(c -> sweep!(c, alg), chc), caches)
+        end
+        prev = n
+        for (ci, ch) in enumerate(channels)
+            acc = zero(ComplexF64)
+            for (b, j) in enumerate(ch.comps)
+                ketc = _collapse_final(ch.ket.comps[j])
+                bra = _collapse_final(ch.bras[b])
+                common = intersect(_final_charges(bra), _final_charges(ketc))
+                acc += ch.braws[b] * dot(_restrict_final(bra, common),
+                                         _restrict_final(ketc, common))
+            end
+            if ch.kind === :gt
+                gt[i] += -im * acc
+            else
+                lt[i] += im * acc
+            end
+        end
+    end
+    return gt, lt
+end
