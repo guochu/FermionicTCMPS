@@ -29,7 +29,10 @@ gt, lt = gf_greater_lesser_t(model, 0:0.1:1.0; δt = 0.02)
 ```
 
 Exports: `SISBD`, `SIDBD`, `mpo`, `fiducial_state`, `evolve!`,
-`occupation_op`, `current_op`, `gf_greater_lesser_t`.
+`occupation_op`, `current_op`, `gf_greater_lesser_t`, `rho0_state`,
+`pairing_state`, `liouvillian_mpo`, `trace_expectation`, `dm_observable`,
+`dm_occupation_op`, `dm_current_op`, `dm_bath_occupation_op`,
+`dm_gf_greater_lesser_t`.
 
 ## Constructions
 
@@ -110,6 +113,48 @@ fiducial reduces to the product vacuum; the straddling zero-temperature Fermi
 sea is the worst class because the saturated \|11⟩ thermofield branches put the
 largest thermal weight exactly on the far-pair directions the two-site window
 cannot seed.
+
+## Density-matrix route (no thermo-field doubling)
+
+The alternative pipeline evolves the DENSITY MATRIX directly: no purification,
+no auxiliary modes. The bath initial state is the product of per-mode diagonal
+Gibbs matrices ρ₀ = |imp⟩⟨imp| ⊗ ⊗_k[(1−n_k)|0⟩⟨0| + n_k|1⟩⟨1|], and the
+Liouville equation i∂_tρ = [H, ρ] runs under the ORIGINAL star Hamiltonian
+(plain couplings J·V_k, no branch structure) via the vectorized generator
+L = H⊗I − I⊗Hᵀ as an FSM MPO on a doubled chain — every physical site becomes
+an interleaved (row, col) pair of sites (row = ket occupation, col = bra
+occupation), so the plain two-site TDVP2 machinery applies unchanged.
+
+```julia
+ρ   = rho0_state(model; imp_up = 1, imp_down = 0)
+evolve!(ρ, liouvillian_mpo(model); δt = 0.02, nsteps = 20)
+n   = dm_observable(dm_occupation_op(model; spin = :up), model, ρ)   # Tr[nρ]/Tr[ρ]
+j   = dm_observable(dm_current_op(model), model, ρ)                  # J = 2 Im Tr[Jρ]
+gt, lt = dm_gf_greater_lesser_t(model, 0:0.05:0.3; δt = 0.01)
+```
+
+Sign structure: the interleaving bijection demands that row operators carry the
+parity of the ROW subchain only (a contiguous JW string would count col
+occupations). Channels therefore propagate their parity on same-family sites
+and the identity on the other family; endpoint composites follow the standard
+convention (the local tables are self-transposing, c̃ᵀ = c̃†, so the col family
+is the same channel topology with transposed composites and negated
+coefficients). Tr[Oρ] contracts against the pairing MPS |I_vec⟩ =
+⊗_s(Σ_a|a⟩_row|a⟩_col) per charge sector with raw sector weights
+(Σ weights = Tr[ρ²], conserved exactly — the Liouville evolution is unitary on
+each sector component).
+
+Measured accuracy (dense star-chain references, `test/densitymatrix.jl`):
+the Liouville MPO is element-wise MACHINE ZERO against the dense Kronecker
+Liouvillian (SISBD + SIDBD, families split); Tr[ρ(t)] drifts at second order
+in δt (3.8e-3 → 9.4e-4 → 2.4e-4 for δt = 0.1/0.05/0.025 at t = 0.4); the
+evolution residual is the same two-site TDVP seeding crimp as the thermo-field
+route — at matched settings both routes agree to ~1e-3 (K=2) and sit at
+n-error 1e-2-level at K = 3 (current channel ~5e-2). Green's functions:
+G^< is machine exact on single-bath vacuum (1e-15 — the col-inserted state's
+evolution stays exactly representable), G^> carries the 2.5e-4 seeding drag;
+on the double-bath GF both routes share the same δt-flat budget (~2e-2 / 6e-2
+at t ≤ 0.2) and agree with each other to ≤ 2e-3.
 
 ## Known limitations
 

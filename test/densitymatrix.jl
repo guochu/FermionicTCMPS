@@ -323,6 +323,35 @@ end
         @test e < 1.2e-2
         @test abs(tr - 1.0) < 3e-4
     end
+
+    # K=3 vacuum, hot impurity: error growth with bath size at fixed settings
+    x3 = SISBD(discretefermionicvacuum([-0.9, -0.2, 0.5], [0.35, 0.45, 0.55]; μ = 0.0);
+               U = 1.1, εd = 0.2, J = 0.9)
+    vs3 = FermionicTCMPS.spectrumcouplings(x3.bath.f)
+    H3 = Hermitian(_dense_star_hamiltonian([-0.9, -0.2, 0.5], x3.J .* vs3;
+                                           εd = x3.εd, U = x3.U))
+    Ju3 = _dense_star_current([-0.9, -0.2, 0.5], x3.J .* vs3; spin = :up)
+    diag03 = _dense_rho0_diag([0.0, 0.0, 1.0], 1, 0)
+    h3 = liouvillian_mpo(x3)
+    pair3 = pairing_state(x3)
+    ρ3 = rho0_state(x3; imp_up = 1, imp_down = 0)
+    trunc3 = truncdimcutoff(D = 256, ϵ = 1.0e-13, add_back = FermionicTCMPS.MIND)
+    for (t, dn) in [(0.1, 5), (0.2, 5)]
+        evolve!(ρ3, h3; δt, nsteps = dn, trunc = trunc3)
+        tr = trace_expectation(nothing, pair3, ρ3)
+        n_u = trace_expectation(dm_occupation_op(x3; spin = :up), pair3, ρ3) / tr
+        J_u = trace_expectation(dm_current_op(x3; spin = :up), pair3, ρ3) / tr
+        ρd = _dense_star_evolved(H3, diag03, t)
+        n_u0, _, _, J_u0 = _dense_star_observables(ρd, Ju3)
+        println("   K=3 t=$t: |Δn| = ", abs(n_u - n_u0), "   |ΔJ| = ", abs(J_u - J_u0),
+                "   Tr ρ = ", round(real(tr), digits = 6))
+        # occupation matches the thermo-field budget on this model (TFD 4.3e-3 /
+        # 1.3e-2); the current channel drags harder (≈5e-2). D- and mildly δt-flat:
+        # the shared two-site TDVP seeding crimp, not truncation (D=512 identical).
+        @test abs(n_u - n_u0) < 2e-2
+        @test abs(J_u - J_u0) < 6e-2
+        @test abs(tr - 1.0) < 3e-4
+    end
 end
 
 @testset "DM cross-check: thermo-field route vs density-matrix route" begin
@@ -448,6 +477,39 @@ end
         @test eg < 2e-3
         @test el < 1e-10
     end
+
+    # SIDBD: mid-chain impurity — the insertions cross the kink geometry
+    # (row string on the left-bath row site, col string on its col site)
+    xl = discretefermionicbath([-0.8], [0.6]; β = 1.2, μ = 0.0)
+    xr = discretefermionicbath([0.7], [0.35]; β = 0.6, μ = 0.1)
+    xd = SIDBD(xl, xr; U = 0.8, εd = -0.2, Jl = 1.3, Jr = 0.8)
+    nsl = fermidirac.(1.2, xl.μ, [-0.8]); nsr = fermidirac.(0.6, xr.μ, [0.7])
+    Hd = _dense_star_hamiltonian([-0.8, 0.7], [xd.Jl * sqrt(0.6), xd.Jr * sqrt(0.35)];
+                                 imp = 2, εd = xd.εd, U = xd.U)
+    times = [0.05, 0.1, 0.15, 0.2]
+    for (iu, id) in ((0, 1), (1, 0))
+        gt_d = zeros(ComplexF64, length(times))
+        lt_d = zeros(ComplexF64, length(times))
+        for spin in (:up, :down)
+            g1, l1 = _dense_dm_gf(Hd, _dense_rho0_diag(vcat(nsl, nsr), iu, id; imp = 2),
+                                  times; imp = 2, spin)
+            gt_d .+= g1; lt_d .+= l1
+        end
+        gt, lt = dm_gf_greater_lesser_t(xd, times; imp_up = iu, imp_down = id,
+                                        δt = 0.01, trunc = truncdimcutoff(D = 256, ϵ = 1.0e-13,
+                                                                           add_back = FermionicTCMPS.MIND))
+        eg = maximum(abs.(gt .- gt_d))
+        el = maximum(abs.(lt .- lt_d))
+        println("   SIDBD imp=($iu,$id): |Δgt| = ", eg, "   |Δlt| = ", el)
+        # the t=0 sandwiches are machine exact on all four channels (wiring
+        # proof: insertions, subchain strings, sector pairing); the EVOLVED
+        # residual is δt-FLAT (0.005 vs 0.01: −0.6%) and matched by the
+        # thermo-field route on the same model (2.16e-2 / 5.62e-2) — the shared
+        # two-site TDVP projection crimp on mid-chain coherences, not a
+        # density-matrix-route defect. Gates sit at that measured budget.
+        @test eg < 3e-2
+        @test el < 7e-2
+    end
 end
 
 @testset "DM GF cross-check vs thermo-field route" begin
@@ -461,4 +523,17 @@ end
             "   |Δlt| = ", maximum(abs.(lt_dm .- lt_tfd)))
     @test maximum(abs.(gt_dm .- gt_tfd)) < 2e-3
     @test maximum(abs.(lt_dm .- lt_tfd)) < 1e-10
+
+    # SIDBD double bath: both routes carry the same crimp, their DIFFERENCE is
+    # the tight gate
+    xl = discretefermionicbath([-0.8], [0.6]; β = 1.2, μ = 0.0)
+    xr = discretefermionicbath([0.7], [0.35]; β = 0.6, μ = 0.1)
+    xd = SIDBD(xl, xr; U = 0.8, εd = -0.2, Jl = 1.3, Jr = 0.8)
+    times2 = [0.05, 0.1, 0.15, 0.2]
+    gtd, ltd = dm_gf_greater_lesser_t(xd, times2; imp_up = 0, imp_down = 1, δt)
+    gtf, ltf = gf_greater_lesser_t(xd, times2; imp_up = 0, imp_down = 1, δt)
+    println("   SIDBD GF cross: |Δgt| = ", maximum(abs.(gtd .- gtf)),
+            "   |Δlt| = ", maximum(abs.(ltd .- ltf)))
+    @test maximum(abs.(gtd .- gtf)) < 2e-3
+    @test maximum(abs.(ltd .- ltf)) < 2e-3
 end
