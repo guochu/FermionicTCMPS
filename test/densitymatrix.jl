@@ -1,0 +1,402 @@
+isdefined(Main, :_LOC) || include("anchor_util.jl")
+
+# ==============================================================================
+# Density-matrix route (no thermo-field doubling): dense anchors and gates.
+#
+# The doubled (row, col) chain carries the vectorized ρ; the Liouville MPO
+# L = H⊗I − I⊗Hᵀ is pinned element-wise against a dense Kronecker Liouvillian
+# in the INTERLEAVED site convention (physical site s ↔ doubled pair (2s−1, 2s)),
+# and the evolution end-to-end against exact dense ρ(t) = e^{−iHt}ρ₀e^{iHt} on
+# the undoubled star chain. The TFD route must reproduce the same physics.
+# ==============================================================================
+
+# ---------- dense star chain helpers (undoubled physical sites) ----------
+
+"star Hamiltonian, mechanical JW: sites [bath modes…, imp, bath modes…] per `imp`
+(1-based physical impurity site), coupl[k] = J·V_k of mode k"
+function _dense_star_hamiltonian(ws, coupl; imp = 1, εd = 0.0, U = 0.0)
+    K = length(ws); L = K + 1
+    prefixes = Vector{Any}(undef, L + 1)
+    prefixes[1] = ones(1, 1)
+    for s in 1:L
+        prefixes[s+1] = kron(prefixes[s], _LOC.par)
+    end
+    d = 4^L
+    H = zeros(d, d)
+    sitename(M, s) = _kron3(_suffix_id(s - 1), M, _suffix_id(L - s))
+    H .+= εd .* (sitename(_LOC.nup, imp) .+ sitename(_LOC.ndn, imp))
+    (U != 0.0) && (H .+= U .* sitename(_LOC.nn, imp))
+    imp_ops = (_kron3(prefixes[imp], _LOC.cup, _suffix_id(L - imp)),
+               _kron3(prefixes[imp], _LOC.cdn, _suffix_id(L - imp)))
+    modes = filter(s -> s != imp, 1:L)        # physical sites of the bath modes
+    for (k, s) in enumerate(modes)
+        ops = (_kron3(prefixes[s], _LOC.cup, _suffix_id(L - s)),
+               _kron3(prefixes[s], _LOC.cdn, _suffix_id(L - s)))
+        H .+= ws[k] .* (ops[1]' * ops[1] .+ ops[2]' * ops[2])
+        for σ in 1:2
+            H .+= coupl[k] .* (imp_ops[σ]' * ops[σ] .+ ops[σ]' * imp_ops[σ])
+        end
+    end
+    return H
+end
+
+"one-direction star current Σ_k coupl[k]·c†_k c_imp per spin (matches dm_current_op)"
+function _dense_star_current(ws, coupl; imp = 1, spin = :up)
+    K = length(ws); L = K + 1
+    prefixes = Vector{Any}(undef, L + 1)
+    prefixes[1] = ones(1, 1)
+    for s in 1:L
+        prefixes[s+1] = kron(prefixes[s], _LOC.par)
+    end
+    lo = spin === :up ? _LOC.cup : _LOC.cdn
+    imp_op = _kron3(prefixes[imp], lo, _suffix_id(L - imp))
+    Jm = zeros(4^L, 4^L)
+    for (k, s) in enumerate(filter(s -> s != imp, 1:L))
+        op = _kron3(prefixes[s], lo, _suffix_id(L - s))
+        Jm .+= coupl[k] .* (op' * imp_op)
+    end
+    return Jm
+end
+
+"flat index of the doubled basis (physical site s ↔ pair (2s−1, 2s), site 1 most significant)"
+function interleave_idx(i, j, L)
+    dst = 0
+    for s in 1:L
+        di = (i ÷ 4^(L - s)) % 4
+        dj = (j ÷ 4^(L - s)) % 4
+        dst = dst * 16 + di * 4 + dj
+    end
+    return dst
+end
+
+"dense interleaved Liouvillian P(H⊗I − I⊗Hᵀ)Pᵀ"
+function _dense_liouvillian_interleaved(H, L)
+    n = 4^L
+    I_n = Matrix(1.0 * I, n, n)
+    P = zeros(n * n, n * n)
+    for j in 0:(n-1), i in 0:(n-1)
+        P[interleave_idx(i, j, L) + 1, i * n + j + 1] = 1.0
+    end
+    return P * (kron(H, I_n) - kron(I_n, transpose(Matrix(H)))) * transpose(P)
+end
+
+"dense diagonal of ρ₀ over the star fock basis (imp sharp at physical site `imp`
++ per-mode Gibbs weights over the remaining sites)"
+function _dense_rho0_diag(ns, imp_up, imp_down; imp = 1)
+    L = length(ns) + 1
+    d = zeros(ComplexF64, 4^L)
+    modes = filter(s -> s != imp, 1:L)
+    for idx in 1:(4^L)
+        occs = _occ_of(L, idx)
+        occs[imp] == (imp_up, imp_down) || continue
+        p = 1.0
+        for (k, s) in enumerate(modes)
+            τ = occs[s]
+            p *= (1 - ns[k])^(2 - τ[1] - τ[2]) * ns[k]^(τ[1] + τ[2])
+        end
+        d[idx] = p
+    end
+    return d
+end
+
+"dense ρ(t) = e^{−iHt}ρ₀e^{iHt} on the star chain"
+function _dense_star_evolved(H, diag0, t)
+    E, V = eigen(Hermitian(Matrix(H)))
+    U = V * diagm(exp.(.-im .* E .* t)) * V'
+    return U * diagm(diag0) * U'
+end
+
+"dense (⟨n_up⟩, ⟨n_down⟩, Tr ρ, Tr[Jρ]) from a star-chain ρ matrix"
+function _dense_star_observables(ρ, Jm = nothing; imp = 1)
+    L = round(Int, log(4, size(ρ, 1)))
+    nup = _kron3(_suffix_id(imp - 1), _LOC.nup, _suffix_id(L - imp))
+    ndn = _kron3(_suffix_id(imp - 1), _LOC.ndn, _suffix_id(L - imp))
+    n_u = real(sum(diag(nup) .* diag(ρ)))
+    n_d = real(sum(diag(ndn) .* diag(ρ)))
+    tr = real(sum(diag(ρ)))
+    J = Jm === nothing ? nothing : sum(Jm .* transpose(ρ))
+    return n_u, n_d, tr, J
+end
+
+"doubled-chain basis MPS: sectors of the (row, col) sites per physical site"
+_dm_site_sector(d) = FermionicTCMPS._sector(((d == 1 || d == 3) ? 1 : 0, d >= 2 ? 1 : 0))
+function _dm_basis_mps(spec, i, j, L)
+    secs = Vector{typeof(FermionicTCMPS._sector((0, 0)))}()
+    for s in 1:L
+        push!(secs, _dm_site_sector((i ÷ 4^(L - s)) % 4))
+        push!(secs, _dm_site_sector((j ÷ 4^(L - s)) % 4))
+    end
+    return prodmps(ComplexF64, spec.spaces, secs)
+end
+
+"total doubled-chain charge of a basis configuration (conservation filter)"
+function _dm_qtotal(i, j, L)
+    q = (0, 0)
+    for s in 1:L
+        for d in ((i ÷ 4^(L - s)) % 4, (j ÷ 4^(L - s)) % 4)
+            q = q .+ ((d == 1 || d == 3) ? 1 : 0, d >= 2 ? 1 : 0)
+        end
+    end
+    return q
+end
+
+# ==============================================================================
+
+@testset "DM static: rho0 thermal data" begin
+    Random.seed!(20261130)
+
+    ws = [-0.9, 0.5]; fs = [0.35, 0.55]
+    x = SISBD(discretefermionicbath(ws, fs; β = 0.8, μ = 0.0); U = 1.7, εd = -0.3, J = 1.1)
+    _, _, _, ns = FermionicTCMPS.thermofield_couplings(x.bath)
+    ρ = rho0_state(x; imp_up = 1, imp_down = 0)
+    pair = pairing_state(x)
+    tr = trace_expectation(nothing, pair, ρ)
+    @test tr ≈ 1.0 atol = 1e-13
+    @test real(dm_observable(x, ρ)) ≈ 1.0 atol = 1e-13
+    n_u = dm_observable(dm_occupation_op(x; spin = :up), x, ρ)
+    n_d = dm_observable(dm_occupation_op(x; spin = :down), x, ρ)
+    @test real(n_u) ≈ 1.0 atol = 1e-13
+    @test abs(imag(n_u)) < 1e-12
+    @test abs(n_d) < 1e-13
+    for k in 1:2
+        nk = dm_observable(dm_bath_occupation_op(x, k; spin = :up), x, ρ)
+        @test real(nk) ≈ ns[k] atol = 1e-12
+        @test abs(imag(nk)) < 1e-12
+    end
+    J = dm_observable(dm_current_op(x), x, ρ)
+    @test abs(J) < 1e-12                                   # no current at t = 0
+    # Σ weights = Tr[ρ₀²] = Π_k [(1−n)²+n²]²  (impurity sharp: contributes 1)
+    @test sum(ρ.weights) ≈ prod(((1 - n)^2 + n^2)^2 for n in ns) atol = 1e-13
+
+    # vacuum bath: n ∈ {0,1} — pure product projector, Tr[ρ₀²] = 1
+    xv = SISBD(discretefermionicvacuum([-0.9, 0.5], [0.35, 0.55]; μ = 0.0); U = 1.1, εd = 0.2, J = 0.9)
+    ρv = rho0_state(xv; imp_up = 0, imp_down = 1)
+    pairv = pairing_state(xv)
+    @test trace_expectation(nothing, pairv, ρv) ≈ 1.0 atol = 1e-13
+    @test sum(ρv.weights) ≈ 1.0 atol = 1e-13
+    @test real(dm_observable(dm_occupation_op(xv; spin = :down), xv, ρv)) ≈ 1.0 atol = 1e-13
+    _, _, _, nsv = FermionicTCMPS.thermofield_couplings(xv.bath)
+    for k in 1:2
+        @test real(dm_observable(dm_bath_occupation_op(xv, k; spin = :up), xv, ρv)) ≈ nsv[k] atol = 1e-12
+    end
+
+    # SIDBD
+    xl = discretefermionicbath([-0.8], [0.6]; β = 1.2, μ = 0.0)
+    xr = discretefermionicbath([0.7], [0.35]; β = 0.6, μ = 0.1)
+    xd = SIDBD(xl, xr; U = 0.8, εd = -0.2, Jl = 1.0, Jr = 1.0)
+    ρd = rho0_state(xd; imp_up = 1, imp_down = 1)
+    paird = pairing_state(xd)
+    @test trace_expectation(nothing, paird, ρd) ≈ 1.0 atol = 1e-13
+    @test real(dm_observable(dm_occupation_op(xd; spin = :up), xd, ρd)) ≈ 1.0 atol = 1e-13
+    _, _, _, nsl = FermionicTCMPS.thermofield_couplings(xd.bathl)
+    _, _, _, nsr = FermionicTCMPS.thermofield_couplings(xd.bathr)
+    @test real(dm_observable(dm_bath_occupation_op(xd, 1; spin = :up), xd, ρd)) ≈ nsl[1] atol = 1e-12
+    @test real(dm_observable(dm_bath_occupation_op(xd, 2; spin = :up), xd, ρd)) ≈ nsr[1] atol = 1e-12
+end
+
+@testset "DM dense anchor: Liouville MPO elements" begin
+    Random.seed!(3112026)
+
+    # SISBD: physical chain [imp, b1, b2] → doubled 6 sites
+    ws = [-0.9, 0.5]; fs = [0.35, 0.55]
+    x = SISBD(discretefermionicbath(ws, fs; β = 0.8, μ = 0.0); U = 1.7, εd = -0.3, J = 1.1)
+    vs = FermionicTCMPS.spectrumcouplings(x.bath.f)
+    H = _dense_star_hamiltonian(ws, x.J .* vs; εd = x.εd, U = x.U)
+    Lint = _dense_liouvillian_interleaved(H, 3)
+    @test norm(Lint - Lint') < 1e-12                      # L is Hermitian
+    spec = FermionicTCMPS.dm_chain_spec(x)
+    lm = liouvillian_mpo(x)
+    n = 4^3
+    err = 0.0; nsample = 0
+    while nsample < 300
+        i = rand(0:(n-1)); j = rand(0:(n-1)); i2 = rand(0:(n-1)); j2 = rand(0:(n-1))
+        _dm_qtotal(i, j, 3) == _dm_qtotal(i2, j2, 3) || continue
+        v = DMRG.expectation(_dm_basis_mps(spec, i2, j2, 3), lm, _dm_basis_mps(spec, i, j, 3))
+        ref = Lint[interleave_idx(i2, j2, 3) + 1, interleave_idx(i, j, 3) + 1]
+        err = max(err, abs(v - ref))
+        err = max(err, abs(conj(DMRG.expectation(_dm_basis_mps(spec, i, j, 3), lm, _dm_basis_mps(spec, i2, j2, 3))) - v))
+        nsample += 1
+    end
+    @test err < 1e-12
+
+    # SIDBD: physical chain [bL, imp, bR] → doubled 6 sites
+    xl = discretefermionicbath([-0.8], [0.6]; β = 1.2, μ = 0.0)
+    xr = discretefermionicbath([0.7], [0.35]; β = 0.6, μ = 0.1)
+    xd = SIDBD(xl, xr; U = 0.8, εd = -0.2, Jl = 1.3, Jr = 0.8)
+    H = _dense_star_hamiltonian([-0.8, 0.7], [xd.Jl * sqrt(0.6), xd.Jr * sqrt(0.35)]; imp = 2, εd = xd.εd, U = xd.U)
+    Lint = _dense_liouvillian_interleaved(H, 3)
+    spec = FermionicTCMPS.dm_chain_spec(xd)
+    lm = liouvillian_mpo(xd)
+    err = 0.0; nsample = 0
+    while nsample < 300
+        i = rand(0:(n-1)); j = rand(0:(n-1)); i2 = rand(0:(n-1)); j2 = rand(0:(n-1))
+        _dm_qtotal(i, j, 3) == _dm_qtotal(i2, j2, 3) || continue
+        v = DMRG.expectation(_dm_basis_mps(spec, i2, j2, 3), lm, _dm_basis_mps(spec, i, j, 3))
+        ref = Lint[interleave_idx(i2, j2, 3) + 1, interleave_idx(i, j, 3) + 1]
+        err = max(err, abs(v - ref))
+        nsample += 1
+    end
+    @test err < 1e-12
+end
+
+@testset "DM dense anchor: Liouville evolution" begin
+    Random.seed!(4112026)
+
+    # SISBD K=2, finite β, impurity (1,0): MPS route vs exact dense evolution
+    ws = [-0.9, 0.5]; fs = [0.35, 0.55]
+    x = SISBD(discretefermionicbath(ws, fs; β = 0.8, μ = 0.0); U = 1.7, εd = -0.3, J = 1.1)
+    _, _, _, ns = FermionicTCMPS.thermofield_couplings(x.bath)
+    vs = FermionicTCMPS.spectrumcouplings(x.bath.f)
+    H = Hermitian(_dense_star_hamiltonian(ws, x.J .* vs; εd = x.εd, U = x.U))
+    Ju = _dense_star_current(ws, x.J .* vs; spin = :up)
+    diag0 = _dense_rho0_diag(ns, 1, 0)
+
+    δt = 0.02
+    h = liouvillian_mpo(x)
+    pair = pairing_state(x)
+    ρ = rho0_state(x; imp_up = 1, imp_down = 0)
+    trunc = truncdimcutoff(D = 512, ϵ = 1.0e-13, add_back = FermionicTCMPS.MIND)
+    prev = 0
+    for (t, n) in [(0.12, 6), (0.28, 14), (0.4, 20)]
+        evolve!(ρ, h; δt, nsteps = n - prev, trunc = trunc)
+        prev = n
+        tr = trace_expectation(nothing, pair, ρ)
+        n_u = trace_expectation(dm_occupation_op(x; spin = :up), pair, ρ) / tr
+        n_d = trace_expectation(dm_occupation_op(x; spin = :down), pair, ρ) / tr
+        J_u = trace_expectation(dm_current_op(x; spin = :up), pair, ρ) / tr
+        ρd = _dense_star_evolved(H, diag0, t)
+        n_u0, n_d0, _, J_u0 = _dense_star_observables(ρd, Ju)
+        e = max(abs(n_u - n_u0), abs(n_d - n_d0), abs(J_u - J_u0))
+        println("   t=$t: err = ", e, "   Tr ρ = ", round(real(tr), digits = 8))
+        # the residual is the two-site TDVP seeding drag (KS defect, shared with
+        # the thermo-field route at matched settings; the machinery itself is
+        # pinned at 1e-12 by the element anchor above)
+        @test e < 1.0e-2
+        @test abs(tr - 1.0) < 3e-4
+    end
+
+    # vacuum bath + full impurity (U active): pure projector initial state
+    xv = SISBD(discretefermionicvacuum([-0.9, 0.5], [0.35, 0.55]; μ = 0.0); U = 1.1, εd = 0.2, J = 0.9)
+    Hv = Hermitian(_dense_star_hamiltonian([-0.9, 0.5], xv.J .* sqrt.([0.35, 0.55]); εd = xv.εd, U = xv.U))
+    Juv = _dense_star_current([-0.9, 0.5], xv.J .* sqrt.([0.35, 0.55]); spin = :up)
+    diag0v = _dense_rho0_diag([0.0, 1.0], 1, 1)
+    hv = liouvillian_mpo(xv)
+    pairv = pairing_state(xv)
+    ρv = rho0_state(xv; imp_up = 1, imp_down = 1)
+    prev = 0
+    for (t, n) in [(0.15, 5), (0.35, 15)]
+        evolve!(ρv, hv; δt, nsteps = n - prev, trunc = trunc)
+        prev = n
+        tr = trace_expectation(nothing, pairv, ρv)
+        n_u = trace_expectation(dm_occupation_op(xv; spin = :up), pairv, ρv) / tr
+        J_u = trace_expectation(dm_current_op(xv; spin = :up), pairv, ρv) / tr
+        ρd = _dense_star_evolved(Hv, diag0v, t)
+        n_u0, _, _, J_u0 = _dense_star_observables(ρd, Juv)
+        e = max(abs(n_u - n_u0), abs(J_u - J_u0))
+        println("   vacuum t=$t: err = ", e, "   Tr ρ = ", round(real(tr), digits = 8))
+        @test e < (t <= 0.15 ? 1.5e-2 : 5e-2)
+        @test abs(tr - 1.0) < 3e-4
+    end
+
+    # SIDBD K=1+1
+    xl = discretefermionicbath([-0.8], [0.6]; β = 1.2, μ = 0.0)
+    xr = discretefermionicbath([0.7], [0.35]; β = 0.6, μ = 0.1)
+    xd = SIDBD(xl, xr; U = 0.8, εd = -0.2, Jl = 1.3, Jr = 0.8)
+    nsl = fermidirac.(1.2, xl.μ, [-0.8]); nsr = fermidirac.(0.6, xr.μ, [0.7])
+    Hd = Hermitian(_dense_star_hamiltonian([-0.8, 0.7], [xd.Jl * sqrt(0.6), xd.Jr * sqrt(0.35)]; imp = 2, εd = xd.εd, U = xd.U))
+    Jud = _dense_star_current([-0.8, 0.7], [xd.Jl * sqrt(0.6), xd.Jr * sqrt(0.35)]; imp = 2, spin = :up)
+    diag0d = _dense_rho0_diag(vcat(nsl, nsr), 0, 0; imp = 2)
+    hd = liouvillian_mpo(xd)
+    paird = pairing_state(xd)
+    ρd = rho0_state(xd; imp_up = 0, imp_down = 0)
+    prev = 0
+    for (t, n) in [(0.1, 5), (0.3, 15)]
+        evolve!(ρd, hd; δt, nsteps = n - prev, trunc = trunc)
+        prev = n
+        tr = trace_expectation(nothing, paird, ρd)
+        n_u = trace_expectation(dm_occupation_op(xd; spin = :up), paird, ρd) / tr
+        J_u = trace_expectation(dm_current_op(xd; spin = :up), paird, ρd) / tr
+        ρd0 = _dense_star_evolved(Hd, diag0d, t)
+        n_u0, _, _, J_u0 = _dense_star_observables(ρd0, Jud; imp = 2)
+        e = max(abs(n_u - n_u0), abs(J_u - J_u0))
+        println("   SIDBD t=$t: err = ", e, "   Tr ρ = ", round(real(tr), digits = 8))
+        @test e < 1.2e-2
+        @test abs(tr - 1.0) < 3e-4
+    end
+end
+
+@testset "DM cross-check: thermo-field route vs density-matrix route" begin
+    # the two routes encode the same physics: at matched δt/truncation their
+    # observables must agree to within their shared TDVP2 seeding systematics
+    Random.seed!(7112026)
+
+    # K=1 vacuum, hot impurity (the thermo-field route is machine exact here —
+    # the KS invariant subspace — so the bound measures the density-matrix
+    # route's drag alone)
+    x = SISBD(discretefermionicvacuum([0.4], [0.55]; μ = 0.0); U = 1.7, εd = 0.2, J = 1.1)
+    δt = 0.01; trunc = truncdimcutoff(D = 256, ϵ = 1.0e-13, add_back = FermionicTCMPS.MIND)
+    hv = liouvillian_mpo(x); hf = mpo(x)
+    pair = pairing_state(x)
+    ρ = rho0_state(x; imp_up = 1, imp_down = 0)
+    ψ = fiducial_state(x; imp_up = 1, imp_down = 0)
+    evolve!(ρ, hv; δt, nsteps = 30, trunc = trunc)
+    evolve!(ψ, hf; δt, nsteps = 30, trunc = trunc)
+    n_dm = dm_observable(dm_occupation_op(x; spin = :up), x, ρ)
+    n_tfd = expectationvalue(occupation_op(x; spin = :up), ψ)
+    println("   K=1 vacuum t=0.3: DM = ", real(n_dm), "  TFD = ", real(n_tfd), "  Δ = ", abs(n_dm - n_tfd))
+    @test abs(n_dm - n_tfd) < 4e-3
+
+    # K=2 finite-β: both routes carry their own drag; agreement bound is wider
+    x2 = SISBD(discretefermionicbath([-0.9, 0.5], [0.35, 0.55]; β = 0.8, μ = 0.0); U = 1.7, εd = -0.3, J = 1.1)
+    hv2 = liouvillian_mpo(x2); hf2 = mpo(x2)
+    pair2 = pairing_state(x2)
+    ρ2 = rho0_state(x2; imp_up = 1, imp_down = 0)
+    ψ2 = fiducial_state(x2; imp_up = 1, imp_down = 0)
+    evolve!(ρ2, hv2; δt, nsteps = 30, trunc = trunc)
+    evolve!(ψ2, hf2; δt, nsteps = 30, trunc = trunc)
+    n_dm2 = dm_observable(dm_occupation_op(x2; spin = :up), x2, ρ2)
+    n_tfd2 = expectationvalue(occupation_op(x2; spin = :up), ψ2)
+    println("   K=2 finite-β t=0.3: DM = ", real(n_dm2), "  TFD = ", real(n_tfd2), "  Δ = ", abs(n_dm2 - n_tfd2))
+    @test abs(n_dm2 - n_tfd2) < 5e-3
+end
+
+@testset "DM scaling documentation: trace order 2, seeding drag" begin
+    x = SISBD(discretefermionicbath([-0.9, 0.5], [0.35, 0.55]; β = 0.8, μ = 0.0); U = 1.7, εd = -0.3, J = 1.1)
+    h = liouvillian_mpo(x)
+    pair = pairing_state(x)
+    tfix = 0.4
+    drifts = Float64[]
+    for δt in (0.1, 0.05, 0.025)
+        ρ = rho0_state(x; imp_up = 1, imp_down = 0)
+        evolve!(ρ, h; δt, nsteps = round(Int, tfix / δt),
+                trunc = truncdimcutoff(D = 512, ϵ = 1.0e-13, add_back = FermionicTCMPS.MIND))
+        d = abs(real(trace_expectation(nothing, pair, ρ)) - 1.0)
+        push!(drifts, d)
+        println("   δt=$δt: trace drift = ", d)
+    end
+    # the trace drift is the two-site projection error: second order in δt
+    @test drifts[2] < drifts[1] / 3
+    @test drifts[3] < drifts[2] / 3
+    # the occupation error of the KS seeding drag is NOT cleanly ordered in δt
+    # (per-step lag samples the dynamics phase); document the measured values
+    obs = Float64[]
+    xk = SISBD(discretefermionicvacuum([0.4], [0.55]; μ = 0.0); U = 1.7, εd = 0.2, J = 1.1)
+    hk = liouvillian_mpo(xk)
+    pairk = pairing_state(xk)
+    vs = FermionicTCMPS.spectrumcouplings(xk.bath.f)
+    Hk = Hermitian(_dense_star_hamiltonian([0.4], xk.J .* vs; εd = xk.εd, U = xk.U))
+    E, V = eigen(Hermitian(Matrix(Hk)))
+    diag0 = _dense_rho0_diag([0.0], 1, 0)
+    for δt in (0.02, 0.01)
+        ρ = rho0_state(xk; imp_up = 1, imp_down = 0)
+        evolve!(ρ, hk; δt, nsteps = round(Int, 0.3 / δt),
+                trunc = truncdimcutoff(D = 256, ϵ = 1.0e-13, add_back = FermionicTCMPS.MIND))
+        n_dm = real(dm_observable(dm_occupation_op(xk; spin = :up), xk, ρ))
+        U0 = V * diagm(exp.(.-im .* E .* 0.3)) * V'
+        ρd = U0 * diagm(diag0) * U0'
+        n_d0 = real(sum(diag(_kron3(_suffix_id(0), _LOC.nup, _suffix_id(1))) .* diag(ρd)))
+        push!(obs, abs(n_dm - n_d0))
+        println("   K=1 vacuum δt=$δt: occupation err = ", abs(n_dm - n_d0))
+    end
+    @test obs[1] < 5e-3 && obs[2] < 5e-3
+end

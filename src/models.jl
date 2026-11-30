@@ -104,10 +104,16 @@ struct FSMChannel
     name::Symbol
     side::Symbol      # :right — opens left of the impurity or in a right bath;
                       # :left — opens in a left bath
+    fam::Symbol       # :full — the JW parity propagates on every intermediate site
+                      # (thermo-field chains); :row/:col — density-matrix chains:
+                      # the propagation parity only on same-family sites, the other
+                      # family carries the identity (row/col are independent
+                      # subchain fermions; see the densitymatrix.jl header)
     charge::Charge
     opens::Vector{OpenEnd}
     closes::Vector{CloseEnd}
 end
+FSMChannel(name, side, charge, opens, closes) = FSMChannel(name, side, :full, charge, opens, closes)
 
 const PhysSpace = typeof(particle_space())
 

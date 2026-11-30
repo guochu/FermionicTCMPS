@@ -32,14 +32,45 @@ _split(channels::Vector{FSMChannel}) =
 # a site's rows carry channels reaching leftward of it, its columns channels
 # reaching rightward; single-bath models have only :right channels, so their
 # impurity rows are padded with the :right family (the extra slots stay dead).
+#
+# Slot-alignment invariant: rows(k) must equal cols(k−1) as ordered lists — an
+# opening writes into a column slot and the continuation reads the SAME slot
+# from the row side of the next site — AND the Schur tensors are upper
+# triangular, so a channel propagating THROUGH a site needs rowpos ≤ colpos
+# (ideally rowpos = colpos, keeping the propagation on the diagonal). Thermo-
+# field chains: the left region ends at the impurity (its channels close
+# there), so one boundary site suffices and no channel propagates through it.
+# Density-matrix chains have TWO kink sites: the left COL family closes one
+# site further (the imp col site) and PROPAGATES THROUGH the imp row site, so
+# both kink sites carry the union list vcat(right row channels, left col
+# channels) — the left col channels keep their left-list slot positions
+# (diagonal propagation on both kink sites), the right row channels slot ahead
+# of them.
+function _dm_families(channels::Vector{FSMChannel})
+    left, right = _split(channels)
+    return vcat(filter(c -> c.fam === :row, right), filter(c -> c.fam === :col, left))
+end
+
 function _row_channels(spec::ChainSpec, channels::Vector{FSMChannel}, k::Int)
     left, right = _split(channels)
-    (k > spec.imp_site || isempty(left)) && return right
+    isempty(left) && return right
+    if any(c -> c.fam !== :full, channels)
+        k > spec.imp_site + 1 && return right
+        k == spec.imp_site + 1 && return _dm_families(channels)
+        return left
+    end
+    (k > spec.imp_site) && return right
     return left
 end
 function _col_channels(spec::ChainSpec, channels::Vector{FSMChannel}, k::Int)
     left, right = _split(channels)
-    (k < spec.imp_site && !isempty(left)) && return left
+    isempty(left) && return right
+    if any(c -> c.fam !== :full, channels)
+        k > spec.imp_site && return right
+        k == spec.imp_site && return _dm_families(channels)
+        return left
+    end
+    (k < spec.imp_site) && return left
     return right
 end
 
@@ -97,6 +128,18 @@ end
 _should_propagate(c::FSMChannel, k::Int) =
     (c.opens[1].site < k) && any(cl.site > k for cl in c.closes)
 
+"propagation operator of a channel through site k: the JW parity for :full
+channels (single-family chains). Density-matrix chains double every physical
+site into a (row, col) pair (odd doubled sites = row); :row/:col channels are
+subchain fermions, so the parity only counts same-family occupations — the
+other family's sites carry the identity. Endpoint composites follow the
+standard convention unchanged (the leftmost endpoint's parity sits at the
+endpoint itself, which is always same-family)."
+function _propagation_op(c::FSMChannel, k::Int)
+    c.fam === :full && return _parity
+    return isodd(k) == (c.fam === :row) ? _parity : _id_table
+end
+
 function _site_tensor(spec::ChainSpec, k::Int, row_ch::Vector{FSMChannel}, col_ch::Vector{FSMChannel},
                       onsite::Bool, ::Type{T}) where {T<:Number}
     nr, nc = length(row_ch) + 2, length(col_ch) + 2
@@ -114,7 +157,7 @@ function _site_tensor(spec::ChainSpec, k::Int, row_ch::Vector{FSMChannel}, col_c
         for o in c.opens
             (o.site == k) && (mat[1, cj] = entry_tensor(T, SLOT_CLOSED, c.charge, ps, scale(o.amps, o.coef)))
         end
-        _should_propagate(c, k) && (mat[cj, cj] = entry_tensor(T, c.charge, c.charge, ps, par))
+        _should_propagate(c, k) && (mat[cj, cj] = entry_tensor(T, c.charge, c.charge, ps, _propagation_op(c, k)))
     end
     for (j, c) in enumerate(row_ch)
         rj = j + 1
