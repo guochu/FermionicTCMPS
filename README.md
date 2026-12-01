@@ -182,6 +182,21 @@ sectors and rewrite the thermal weight distribution.
 julia --project=test test/runtests.jl
 ```
 
+## Documentation
+
+Documenter-based docs live in `docs/` (built pages land in `docs/build/`,
+git-ignored):
+
+```sh
+julia --project=docs docs/make.jl
+```
+
+The docs environment develops the Missile-tree packages
+(`FermionicTCMPS`, `DMRG`, `ImpurityModelBase`, `ExpExp`) — rerun the dev
+block in the setup above if the manifest needs rebuilding. Isolate from the
+shared `~/.julia/environments/v1.10` with `JULIA_LOAD_PATH="@:@stdlib"` if it
+pins an incompatible TensorKit.
+
 Dependencies: `TensorKit` (0.17 stack via the ported engine), `DMRG` (dev path
 `../DMRG`, the Missile-level engine snapshot — the TensorKit 0.17 port with
 `MatrixAlgebraKit` and an `ExpExp` dependency, both dev'd from the Missile tree),

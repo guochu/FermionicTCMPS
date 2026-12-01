@@ -3,3 +3,4 @@ tmp/
 scripts/benchmark_*.csv
 
 *.pdf
+docs/build/
