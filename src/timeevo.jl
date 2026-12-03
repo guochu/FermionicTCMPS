@@ -14,13 +14,17 @@
 
 const MIND = 10   # minimum bond dimension kept for the projection directions
 
+"pipeline default truncation for real-time evolution: D=256, ϵ=1e-10, two-site
+projection seeding crutch `add_back = MIND` (KS 2107.02807 App. C)"
+default_trunc() = truncdimcutoff(D = 256, ϵ = 1.0e-10, add_back = MIND)
+
 function _tdvp2(δt::Real, trunc::DMRG.TruncationDimCutoff)
     return TDVP2(stepsize = -im * δt, ishermitian = true, trunc = trunc)
 end
 
 """
-    evolve!(ψ, h; δt, nsteps, trunc=truncdimcutoff(D=256, ϵ=1e-10, add_back=MIND))
-    evolve!(ψ, h, tspan; δt, trunc)
+    evolve!(ψ, h; δt, nsteps, trunc=default_trunc())
+    evolve!(ψ, h, tspan; δt, trunc=default_trunc())
 
 Evolve `ψ` under the MPO Hamiltonian `h` in real time (|ψ⟩ → exp(−iHt)|ψ⟩) with
 two-site TDVP, one full left+right sweep per step, truncating with `trunc`.
@@ -28,7 +32,7 @@ two-site TDVP, one full left+right sweep per step, truncating with `trunc`.
 and returned.
 """
 function evolve!(ψ, h; δt::Real, nsteps::Integer,
-                 trunc::DMRG.TruncationDimCutoff = truncdimcutoff(D = 256, ϵ = 1.0e-10, add_back = MIND))
+                 trunc::DMRG.TruncationDimCutoff = default_trunc())
     alg = _tdvp2(δt, trunc)
     cache = environments(h, ψ)
     for _ in 1:nsteps

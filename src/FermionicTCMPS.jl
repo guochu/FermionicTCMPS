@@ -7,7 +7,7 @@ import DMRG: environments, sweep!, expectationvalue
 using ImpurityModelBase: Bath, Vacuum, Fermion, DiscreteSpectrum,
                          frequencies, spectrumcouplings, fermidirac
 
-export SISBD, SIDBD, mpo, fiducial_state, evolve!
+export SISBD, SIDBD, mpo, fiducial_state, default_trunc, evolve!
 export occupation_op, current_op, gf_greater_lesser_t
 export rho0_state, pairing_state, liouvillian_mpo, trace_expectation,
        dm_observable, dm_occupation_op, dm_current_op, dm_bath_occupation_op,

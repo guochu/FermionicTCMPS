@@ -143,7 +143,7 @@ class-wise error budgets: vacuum ≈ exact, finite-β ~1e-3–5e-3, sharp sea ~1
 """
 function gf_greater_lesser_t(x::Union{SISBD,SIDBD}, times::AbstractVector{<:Real};
                              imp_up::Int = 0, imp_down::Int = 0, δt::Real,
-                             trunc::Union{Nothing,DMRG.TruncationDimCutoff} = nothing)
+                             trunc::DMRG.TruncationDimCutoff = default_trunc())
     h = mpo(x)
 
     steps = round.(Int, times ./ δt)
@@ -174,8 +174,7 @@ function gf_greater_lesser_t(x::Union{SISBD,SIDBD}, times::AbstractVector{<:Real
         end
     end
 
-    efftrunc = trunc === nothing ? truncdimcutoff(D = 256, ϵ = 1.0e-10, add_back = MIND) : trunc
-    alg = _tdvp2(δt, efftrunc)
+    alg = _tdvp2(δt, trunc)
 
     gt = zeros(ComplexF64, length(times))
     lt = zeros(ComplexF64, length(times))

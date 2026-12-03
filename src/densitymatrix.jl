@@ -528,7 +528,7 @@ thermo-field route.
 """
 function dm_gf_greater_lesser_t(x::Union{SISBD,SIDBD}, times::AbstractVector{<:Real};
                                 imp_up::Int = 0, imp_down::Int = 0, δt::Real,
-                                trunc::Union{Nothing,DMRG.TruncationDimCutoff} = nothing)
+                                trunc::DMRG.TruncationDimCutoff = default_trunc())
     steps = round.(Int, times ./ δt)
     all(abs(s * δt - t) ≤ 1e-8 * max(1.0, abs(t)) for (s, t) in zip(steps, times)) ||
         throw(ArgumentError("times must lie on the δt grid"))
@@ -537,8 +537,7 @@ function dm_gf_greater_lesser_t(x::Union{SISBD,SIDBD}, times::AbstractVector{<:R
     h = liouvillian_mpo(x)
     ρ0 = rho0_state(x; imp_up, imp_down)
     pair = pairing_state(x)
-    efftrunc = trunc === nothing ? truncdimcutoff(D = 256, ϵ = 1.0e-10, add_back = MIND) : trunc
-    alg = _tdvp2(δt, efftrunc)           # the identity evolves the inserted states FORWARD:
+    alg = _tdvp2(δt, trunc)              # the identity evolves the inserted states FORWARD:
                                          # e^{−iLt} (same sign as the state evolution)
 
     # GF channels: per spin, the surviving insertions with their static bras
