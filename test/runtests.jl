@@ -1,4 +1,5 @@
 using Test, Random
+using LinearAlgebra
 using TensorKit, DMRG, FermionicTCMPS
 using ImpurityModelBase: discretefermionicbath, discretefermionicvacuum,
                          frequencies, spectrumvalues, spectrumcouplings, fermidirac,
