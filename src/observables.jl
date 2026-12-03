@@ -229,3 +229,30 @@ function _inserted_state(x::Union{SISBD,SIDBD}, spin::Symbol, delta::Int;
     comps = [_apply_dag(x, c, spin, delta; imp_up, imp_down) for c in ψ.comps]
     return SectorSumState(comps, copy(ψ.weights), [q .+ q_d for q in ψ.charges], ψ.phase)
 end
+
+"""
+    reduceddensitymatrix(x, ψ::SectorSumState) -> Matrix{ComplexF64}
+
+Impurity reduced density matrix of the thermo-field state, traced over the
+whole bath chain, as a 4×4 matrix in the Fock occupation basis with the GTEMPO
+`FockMatrix` labelling: row/col index = 1 + 2·n↑ + n↓ over (|0⟩, |↑⟩, |↓⟩,
+|↑↓⟩) — band 1 (spin up) is the most significant bit. Sector weights enter with
+their `SectorSumState` normalization (Σ weights = 1 for a fiducial state, so
+the trace is 1).
+
+The matrix is diagonal BY CONSTRUCTION: every `SectorSumState` component has a
+definite total (N↑, N↓) charge and the chain conserves it, so the two
+configurations an off-diagonal element would couple — same bath occupations,
+different impurity occupations — live in different total charges and can never
+both appear in one component. Only the four diagonal projectors |a⟩⟨a| are
+therefore evaluated (as single-entry amplitude tables at the impurity site).
+"""
+function reduceddensitymatrix(x::Union{SISBD,SIDBD}, ψ::SectorSumState)
+    spec = chain_spec(x)
+    ρ = zeros(ComplexF64, 4, 4)
+    for (a, q) in enumerate(_fock_order)
+        op = site_operator_mpo(spec.spaces, spec.imp_site, table((q, q) => 1.0))
+        ρ[a, a] = expectationvalue(op, ψ)
+    end
+    return ρ
+end

@@ -537,3 +537,77 @@ end
     @test maximum(abs.(gtd .- gtf)) < 2e-3
     @test maximum(abs.(ltd .- ltf)) < 2e-3
 end
+
+@testset "DM reduceddensitymatrix: impurity block, both routes" begin
+    Random.seed!(3112026)
+
+    "4×4 impurity reduced density matrix of a dense star-frame ρ (site basis
+    up-first, impurity at kron position `imp`) — the reference for the GTEMPO
+    FockMatrix-ordered readout"
+    function _dense_star_impurity_rdm(ρ, imp = 1)
+        L = round(Int, log(4, size(ρ, 1)))
+        rdm = zeros(ComplexF64, 4, 4)
+        for b in 1:4, a in 1:4
+            E = zeros(4, 4); E[a, b] = 1.0            # |a⟩⟨b| at the impurity site
+            rdm[a, b] = tr(_kron3(_suffix_id(imp - 1), E, _suffix_id(L - imp)) * ρ)
+        end
+        return rdm
+    end
+
+    # ---- static gates: the band ordering is pinned against the GTEMPO
+    # FockMatrix convention (band 1 = spin up = most significant bit, index
+    # 1 + 2n↑ + n↓); the product initial states are exact on both routes
+    x = SISBD(discretefermionicbath([-0.9, 0.5], [0.35, 0.55]; β = 0.8, μ = 0.0);
+              U = 1.7, εd = -0.3, J = 1.1)
+    @test reduceddensitymatrix(x, fiducial_state(x; imp_up = 1, imp_down = 0)) ≈
+          Diagonal(ComplexF64[0, 1, 0, 0]) atol = 1e-12
+    @test reduceddensitymatrix(x, fiducial_state(x; imp_up = 0, imp_down = 1)) ≈
+          Diagonal(ComplexF64[0, 0, 1, 0]) atol = 1e-12
+    @test dm_reduceddensitymatrix(x, rho0_state(x; imp_up = 1, imp_down = 0)) ≈
+          Diagonal(ComplexF64[0, 1, 0, 0]) atol = 1e-12
+    @test dm_reduceddensitymatrix(x, rho0_state(x; imp_up = 0, imp_down = 1)) ≈
+          Diagonal(ComplexF64[0, 0, 1, 0]) atol = 1e-12
+    # SIDBD mid-chain impurity: same ordering pin on the doubled chain
+    xl = discretefermionicbath([-0.8], [0.6]; β = 1.2, μ = 0.0)
+    xr = discretefermionicbath([0.7], [0.35]; β = 0.6, μ = 0.1)
+    xd = SIDBD(xl, xr; U = 0.8, εd = -0.2, Jl = 1.3, Jr = 0.8)
+    @test dm_reduceddensitymatrix(xd, rho0_state(xd; imp_up = 1, imp_down = 0)) ≈
+          Diagonal(ComplexF64[0, 1, 0, 0]) atol = 1e-12
+
+    # ---- finite-β dynamics vs the dense star frame (U active, K=2): the RDM
+    # diagonal inherits the documented two-site TDVP seeding budget of the
+    # occupation gates (1e-2 class); off-diagonals are structurally zero — the
+    # U₁×U₁-conserving class cannot cohost two impurity occupations on one bath
+    # configuration, on either route
+    vs = FermionicTCMPS.spectrumcouplings(x.bath.f)
+    _, _, _, ns = FermionicTCMPS.thermofield_couplings(x.bath)
+    H = Hermitian(_dense_star_hamiltonian([-0.9, 0.5], x.J .* vs; εd = x.εd, U = x.U))
+    diag0 = _dense_rho0_diag(ns, 1, 0)
+    h = liouvillian_mpo(x); hf = mpo(x)
+    ρ = rho0_state(x; imp_up = 1, imp_down = 0)
+    ψ = fiducial_state(x; imp_up = 1, imp_down = 0)
+    δt = 0.02
+    trunc = truncdimcutoff(D = 512, ϵ = 1.0e-13, add_back = FermionicTCMPS.MIND)
+    prev = 0
+    for (t, n) in [(0.12, 6), (0.28, 14), (0.4, 20)]
+        evolve!(ρ, h; δt, nsteps = n - prev, trunc = trunc)
+        prev = n
+        rdm_dm = dm_reduceddensitymatrix(x, ρ)
+        rdm_ref = _dense_star_impurity_rdm(_dense_star_evolved(H, diag0, t))
+        e_dm = maximum(abs.(rdm_dm .- rdm_ref))
+        println("   DM t=$t: max|RDM − star| = ", e_dm)
+        @test e_dm < 2.5e-2
+        @test abs(tr(rdm_dm) - 1.0) < 3e-4
+    end
+    prevf = 0
+    for (t, n) in [(0.12, 6), (0.28, 14), (0.4, 20)]
+        evolve!(ψ, hf; δt, nsteps = n - prevf, trunc = trunc)
+        prevf = n
+        rdm_tf = reduceddensitymatrix(x, ψ)
+        rdm_ref = _dense_star_impurity_rdm(_dense_star_evolved(H, diag0, t))
+        e_tf = maximum(abs.(rdm_tf .- rdm_ref))
+        println("   TFD t=$t: max|RDM − star| = ", e_tf)
+        @test e_tf < 2.5e-2
+        @test abs(tr(rdm_tf) - 1.0) < 1e-8
+    end
+end

@@ -426,6 +426,30 @@ function dm_bath_occupation_op(x::Union{SISBD,SIDBD}, k::Int; spin::Symbol = :up
     return site_operator_mpo(dm_chain_spec(x).spaces, row, amps)
 end
 
+"""
+    dm_reduceddensitymatrix(x, rho::SectorSumState) -> Matrix{ComplexF64}
+
+Impurity reduced density matrix on the density-matrix route, Tr_bath[ρ̂]/Tr[ρ̂],
+as a 4×4 matrix in the GTEMPO `FockMatrix` occupation labelling (row/col index
+= 1 + 2·n↑ + n↓ over (|0⟩, |↑⟩, |↓⟩, |↑↓⟩)). Diagonal by construction, exactly
+as on the thermo-field route: the doubled chain conserves (N↑, N↓), so an
+off-diagonal element would pair two configurations of different total charge.
+The four diagonal entries are the projector expectations
+⟨I_vec|(E_a ⊗ I)|ρ̂⟩/Tr[ρ̂] via `trace_expectation`, with E_a at the impurity
+row site (the col side stays identity and closes the trace).
+"""
+function dm_reduceddensitymatrix(x::Union{SISBD,SIDBD}, rho::SectorSumState)
+    spec = dm_chain_spec(x)
+    pair = pairing_state(x)
+    n = trace_expectation(nothing, pair, rho)     # Tr[ρ̂] — conserved, = 1
+    ρ = zeros(ComplexF64, 4, 4)
+    for (a, q) in enumerate(_fock_order)
+        op = site_operator_mpo(spec.spaces, spec.imp_site, table((q, q) => 1.0))
+        ρ[a, a] = trace_expectation(op, pair, rho) / n
+    end
+    return ρ
+end
+
 # ---------------- Green's functions ----------------
 
 """

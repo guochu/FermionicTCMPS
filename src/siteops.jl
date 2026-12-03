@@ -85,6 +85,11 @@ const _parity = table(
 const _n_up = table((P_UP, P_UP) => 1.0, (P_FULL, P_FULL) => 1.0)
 const _n_down = table((P_DOWN, P_DOWN) => 1.0, (P_FULL, P_FULL) => 1.0)
 
+"impurity Fock basis labels in the GTEMPO FockMatrix order — band 1 (spin up)
+is the most significant bit, so the matrix index of occupation (n↑, n↓) is
+1 + 2n↑ + n↓ over (|0⟩, |↑⟩, |↓⟩, |↑↓⟩)"
+const _fock_order = (P_VAC, P_UP, P_DOWN, P_FULL)
+
 # All chain sites (impurity, a₁ and a₂ branch alike) use the particle-label
 # tables below: the a₂ branch represents the f̂₂ fermions directly (the
 # particle–hole labelling of the previous construction could not host the
