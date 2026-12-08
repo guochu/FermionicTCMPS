@@ -239,6 +239,70 @@ end
     @test err < 1e-12
 end
 
+@testset "DM dense anchor: lossless engine end-to-end" begin
+    # The lossless engine (DMRG ExactCache + ac_prime exponentiation on the
+    # ExactMPS center) must reproduce e^{−iHt}ρ₀e^{iHt} to machine precision on
+    # the per-spin impurity occupation. The element anchor above pins the MPO
+    # matrix itself; this pins the engine that consumes it. The stepsize is
+    # irrelevant here (one-shot Krylov exponentiation per step), so the
+    # δt-independence gate is structural. Regression anchor for the 2026-12-03
+    # "dm route deviates from ED" investigation: the machinery was exact — the
+    # investigation's dense reference solved a different model (√-preprocessed
+    # bath values shift the hopping V = √f; per-spin read against a total-spin
+    # anchor). See docs/tutorials/osee/OSEE_DM_GAP.md.
+    Random.seed!(5112026)
+
+    "lossless-evolve ρ₀ (impurity vacuum) to time t, read ⟨n_d↑⟩ per spin"
+    function _lossless_n(x, t; δt)
+        h = liouvillian_mpo(x)
+        ρ = rho0_state(x; imp_up = 0, imp_down = 0)
+        pair = pairing_state(x)
+        conv = s -> FermionicTCMPS.SectorSumState([DMRG.MPS(DMRG.ExactMPS(c)) for c in s.comps],
+                                                  s.weights, s.charges, s.phase)
+        envs = [DMRG.environments(h, DMRG.ExactMPS(c)) for c in ρ.comps]
+        for _ in 1:round(Int, t / δt)
+            foreach(e -> DMRG.exact_timeevolution!(e, -im * δt; ishermitian = true), envs)
+        end
+        ρt = FermionicTCMPS.SectorSumState([DMRG.MPS(e.state) for e in envs],
+                                           ρ.weights, ρ.charges, ρ.phase)
+        tr = trace_expectation(nothing, conv(pair), ρt)
+        return real(trace_expectation(dm_occupation_op(x; spin = :up), conv(pair), ρt) / tr)
+    end
+
+    # K=1 thermal (β=10, n=0.5), U=εd=0 — the Γ=0.1 semicircular minimal model
+    # with the correct coupling convention (bath values f = ρ(ω)·Δω, hopping
+    # V = √f); per-spin analytic: ⟨n⟩(t) = n·sin²(J·V·t)
+    Δω = 0.2
+    x1 = SISBD(discretefermionicbath([0.0], [(2 / (pi * 0.1)) * Δω]; β = 10.0, μ = 0.0);
+               U = 0.0, εd = 0.0, J = 1.0)
+    vs1 = spectrumcouplings(x1.bath.f)
+    H1 = Hermitian(_dense_star_hamiltonian([0.0], x1.J .* vs1; εd = x1.εd, U = x1.U))
+    diag01 = _dense_rho0_diag([fermidirac(10.0, 0.0, 0.0)], 0, 0)
+    for (t, δt) in ((0.25, 0.05), (1.0, 0.05), (1.0, 0.01))
+        n_ref = first(_dense_star_observables(_dense_star_evolved(H1, diag01, t)))
+        n = _lossless_n(x1, t; δt)
+        println("   K=1 t=$t δt=$δt: lossless ⟨n⟩ = ", n, "   dense = ", n_ref,
+                "   Δ = ", abs(n - n_ref))
+        @test abs(n - n_ref) < 1e-9
+    end
+
+    # K=2 (ω=∓0.05, Δω=0.1): 9 charge sectors, engine exactness carries over
+    Δω2 = 0.1
+    ρs(ω) = (2 / (pi * 0.1^2)) * sqrt(max(0.1^2 - ω^2, 0.0))
+    x2 = SISBD(discretefermionicbath([-0.05, 0.05], [ρs(-0.05) * Δω2, ρs(0.05) * Δω2];
+                                     β = 10.0, μ = 0.0); U = 0.0, εd = 0.0, J = 1.0)
+    vs2 = spectrumcouplings(x2.bath.f)
+    H2 = Hermitian(_dense_star_hamiltonian([-0.05, 0.05], x2.J .* vs2; εd = x2.εd, U = x2.U))
+    diag02 = _dense_rho0_diag(fermidirac.(10.0, 0.0, [-0.05, 0.05]), 0, 0)
+    for (t, δt) in ((0.25, 0.05), (1.0, 0.05))
+        n_ref = first(_dense_star_observables(_dense_star_evolved(H2, diag02, t)))
+        n = _lossless_n(x2, t; δt)
+        println("   K=2 t=$t δt=$δt: lossless ⟨n⟩ = ", n, "   dense = ", n_ref,
+                "   Δ = ", abs(n - n_ref))
+        @test abs(n - n_ref) < 1e-9
+    end
+end
+
 @testset "DM dense anchor: Liouville evolution" begin
     Random.seed!(4112026)
 
