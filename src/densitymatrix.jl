@@ -38,12 +38,14 @@
 # test/densitymatrix.jl, and end-to-end by exact evolution anchors.
 #
 # Trace readout: Tr[Oρ(t)] = ⟨I_vec|(O⊗I)|ρ(t)⟩ with the pairing MPS
-# |I_vec⟩ = ⊗_s (Σ_a |a⟩_row|a⟩_col), evaluated per charge sector with the
-# plain three-argument DMRG.expectation and normalized by Tr[ρ(t)]. Both ρ₀
-# and I_vec are decomposed into definite doubled-chain-charge sectors (raw
-# weights kept — |ρ⟩⟩'s norm² is Tr[ρ₀²], not 1); the sector weights are
-# conserved by the Liouville evolution, so they stay fixed while the
-# components evolve independently (SectorSumState).
+# |I_vec⟩ = ⊗_s (Σ_a |a⟩_row|a⟩_col). ρ and I_vec are PLAIN DENSE MPS on the
+# FiniteMPSAlgorithms backend (FMA.CanonicalMPS): no charge sectors, no sector
+# weights — the vectorized thermal bath is a superposition of total-charge
+# configurations and a dense bond just superposes them. The raw norm lives in
+# the chain's `scaling` field (Tr[ρ₀²] = ‖ρ₀‖² ≠ 1 by construction);
+# `trace_expectation` divides it out at the observable level, and Tr[ρ(t)]'s
+# deviation from 1 doubles as the charge-drift diagnostic the symmetric
+# backend used to guarantee by construction.
 # ==============================================================================
 
 "physical site s → its (row, col) sites on the doubled chain (odd = row)"
@@ -206,15 +208,17 @@ function dm_chain_spec(x::SIDBD)
 end
 
 """
-    liouvillian_mpo(x::Union{SISBD,SIDBD})
+    liouvillian_mpo(x::Union{SISBD,SIDBD}) -> FMA.MPOHamiltonian{Float64}
 
-FSM MPO of the vectorized Liouvillian L = H⊗I − I⊗Hᵀ on the doubled chain.
-L is Hermitian under the Hilbert–Schmidt inner product, so the state evolves
-with the plain two-site TDVP (`evolve!`, stepsize = −im·δt); e^{−iLt} preserves
-Tr[ρ²] and Tr[ρ] exactly.
+FSM MPO of the vectorized Liouvillian L = H⊗I − I⊗Hᵀ on the doubled chain,
+dense-backend (FiniteMPSAlgorithms Schur tensors, bond dimension 10). L is
+Hermitian under the Hilbert–Schmidt inner product, so the state evolves with
+the plain two-site TDVP (`evolve!`, stepsize = −im·δt); e^{−iLt} preserves
+Tr[ρ²] and Tr[ρ] exactly. The sparse generators convert it to a plain
+`FMA.MPO` at cache-construction time.
 """
 liouvillian_mpo(x::Union{SISBD,SIDBD}) =
-    _fsm_mpo(dm_chain_spec(x), dm_chain_spec(x).channels; onsite = true)
+    _fsm_mpo_dense(dm_chain_spec(x), dm_chain_spec(x).channels; onsite = true)
 
 # ---------------- initial state ----------------
 
@@ -232,62 +236,39 @@ function _dm_mode_pairs(x::SIDBD)
 end
 
 """
-    _dm_diagonal_entries(x, imp_up, imp_down, wfun; imp_all = false)
+    _dm_pair_state(x, imps, wfun, T)
 
-Per-site channel entries of a pair-diagonal chain vector: per (row, col) pair
-the occupations τ sit identically on row and col with weight `wfun(n_k, τ)` on
-the row site and unit closing blocks on the col site. The impurity pair
-carries the sharp occupations `(imp_up, imp_down)`, or all four when
-`imp_all` (the pairing state).
+Pair-product chain state for the dm route: per (row, col) pair the row site
+opens the pair's occupation slots with weights `wfun(n_k, τ)` on the diagonal
+`A[1, τ, τ]` and the col site closes them with unit blocks. The impurity pair
+carries the sharp occupations `imps`; every bath pair allocates ALL FOUR
+occupation slots even when their Gibbs weight is zero — the dense analogue of
+the KS seeding headroom (with minimal non-zero-weight slots the K=1 vacuum
+evolution loses ⟨n_d↑⟩ to ~1e-3; with four slots it is exact to machine
+precision). Finalized right-canonical with pure QR — a pure factorization;
+the represented norm moves into `scaling`, which `dot`/`expectation` apply
+automatically (no separate `weights`).
 """
-function _dm_diagonal_entries(x::Union{SISBD,SIDBD}, imp_up::Int, imp_down::Int,
-                              wfun::Function; imp_all::Bool = false)
-    (imp_up in (0, 1) && imp_down in (0, 1)) || throw(ArgumentError("impurity occupations must be 0 or 1"))
+function _dm_pair_state(x::Union{SISBD,SIDBD}, imps::Vector{Charge}, wfun::Function,
+                        T::Type{<:Number})
     spec = dm_chain_spec(x)
-    L = length(spec.kinds)
-    imp = spec.imp_site
     rown = Dict{Int,Float64}(r => n for (r, c, n) in _dm_mode_pairs(x))
-    τs = ((0, 0), (1, 0), (0, 1), (1, 1))
-    imps = imp_all ? collect(τs) : ((imp_up, imp_down),)
-
-    qs = Charge[(0, 0)]
-    pairentries = Tuple{Charge,Charge,Charge,Float64}[]
-    entries = Vector{Vector{Tuple{Charge,Charge,Charge,Float64}}}(undef, L)
-    for i in 1:L
-        es = Tuple{Charge,Charge,Charge,Float64}[]
-        if i == imp
-            # the impurity is a pair like any other: row site opens with the
-            # sharp occupations (weight 1), its col site closes via the branch
-            # below — on the doubled chain the imp col site follows immediately
-            pairentries = Tuple{Charge,Charge,Charge,Float64}[]
-            for q in sort(qs), p in imps
-                push!(pairentries, (q, p, _add(q, p), 1.0))
-            end
-            for (qin, p, m, v) in pairentries
-                push!(es, (qin, p, m, v))
-            end
-            qs = sort(unique(_add(m, p) for (qin, p, m, _) in pairentries))
-        elseif haskey(rown, i)
-            n = rown[i]
-            pairentries = Tuple{Charge,Charge,Charge,Float64}[]
-            for qin in sort(qs), τ in τs
-                v = wfun(n, τ)
-                iszero(v) && continue
-                push!(pairentries, (qin, τ, _add(qin, τ), v))
-            end
-            for (qin, τ, m, v) in pairentries
-                push!(es, (qin, τ, m, v))
-            end
-            qs = sort(unique(_add(m, τ) for (qin, τ, m, _) in pairentries))
-        else                                     # col site: close the pair
-            for (qin, τ, m, v) in pairentries
-                push!(es, (m, τ, _add(m, τ), 1.0))
-            end
-            qs = sort(unique(_add(m, τ) for (qin, τ, m, _) in pairentries))
+    data = Vector{Array{T,3}}(undef, length(spec.kinds))
+    for r in 1:2:length(spec.kinds)
+        A = zeros(T, 1, _LOCAL_DIM, _LOCAL_DIM)
+        B = zeros(T, _LOCAL_DIM, _LOCAL_DIM, 1)
+        τs = (r == spec.imp_site) ? imps : collect(_OCCUPATIONS)
+        for τ in τs
+            a = _basis_index(τ)
+            A[1, a, a] = (r == spec.imp_site) ? one(T) : T(wfun(rown[r], τ))
+            B[a, a, 1] = one(T)
         end
-        entries[i] = es
+        data[r] = A
+        data[r + 1] = B
     end
-    return entries
+    ψ = FMA.CanonicalMPS(data)
+    FMA.rightorth!(ψ; alg = FMA.Orthogonalize(FMA.QR()))   # returns (ψ, err); pure QR
+    return ψ
 end
 
 "gibbs weight of one mode pair: p_τ = (1−n)^{2−|τ|}·n^{|τ|} — LINEAR thermal
@@ -295,88 +276,64 @@ weights, the exact diagonal of the mode's Gibbs state (the thermo-field
 fiducial's √p is a purification amplitude and is deliberately NOT used here)"
 _gibbs_weight(n::Float64, τ::Charge) = (1 - n)^(2 - τ[1] - τ[2]) * n^(τ[1] + τ[2])
 
-"sector-split a merged pair-diagonal chain vector, keeping RAW sector weights
-(norm² of each sector component; their sum is the vector's norm², i.e.
-Tr[ρ₀²] for ρ₀ and the config count for the pairing state)"
-function _split_dm_state(x, entries; T::Type{<:Number})
-    spec = dm_chain_spec(x)
-    L = length(spec.kinds)
-    lookup = Dict(_sector((q1, q2)) => (q1, q2) for q1 in 0:L for q2 in 0:L)
-    ψ = _merge_channels(spec, [_ExpansionChannel(entries, 1.0)]; T)
-    ss = _split_sectors(ψ, lookup, T)
-    total = real(dot(ψ, ψ))
-    return SectorSumState(ss.comps, ss.weights .* total, ss.charges)
-end
-
 """
-    rho0_state(x::Union{SISBD,SIDBD}; imp_up=0, imp_down=0, T=ComplexF64) -> SectorSumState
+    rho0_state(x::Union{SISBD,SIDBD}; imp_up=0, imp_down=0, T=ComplexF64) -> FMA.CanonicalMPS
 
-Density-matrix initial state of the sudden protocol, as a vectorized MPS on
-the doubled chain: ρ₀ = |imp_up imp_down⟩⟨·| ⊗ ⊗_k [(1−n_k)|0⟩⟨0| + n_k|1⟩⟨1|].
-Components carry the doubled-chain total charges (twice a physical
-configuration's charge); `weights` are the RAW sector norms so that
-Σ_j weights_j = Tr[ρ₀²].
+Density-matrix initial state of the sudden protocol, as a DENSE vectorized MPS
+on the doubled chain (FiniteMPSAlgorithms backend):
+ρ₀ = |imp_up imp_down⟩⟨·| ⊗ ⊗_k [(1−n_k)|0⟩⟨0| + n_k|1⟩⟨1|]. The state is a
+superposition of all bath configurations — the dense bond superposes them, so
+there are no sectors and no sector weights. The raw norm (‖ρ₀‖² = Tr[ρ₀²])
+lives in `scaling`; `trace_expectation`/`dm_observable` normalize it out.
 """
 function rho0_state(x::Union{SISBD,SIDBD}; imp_up::Int = 0, imp_down::Int = 0,
                     T::Type{<:Number} = ComplexF64)
-    return _split_dm_state(x,
-        _dm_diagonal_entries(x, imp_up, imp_down, _gibbs_weight); T)
+    (imp_up in (0, 1) && imp_down in (0, 1)) || throw(ArgumentError("impurity occupations must be 0 or 1"))
+    return _dm_pair_state(x, Charge[(imp_up, imp_down)], _gibbs_weight, T)
 end
 
 """
-    pairing_state(x::Union{SISBD,SIDBD}; T=ComplexF64) -> SectorSumState
+    pairing_state(x::Union{SISBD,SIDBD}; T=ComplexF64) -> FMA.CanonicalMPS
 
 Trace pairing MPS |I_vec⟩ = ⊗_s (Σ_a |a⟩_row |a⟩_col) on the doubled chain:
-Tr[X] = ⟨I_vec|X⟩ (plain contraction, the signs live inside X). Components and
-raw sector weights mirror `rho0_state`.
+Tr[X] = ⟨I_vec|X⟩ (plain contraction, the signs live inside X). Same pair-product
+construction as `rho0_state` with unit pair weights.
 """
 function pairing_state(x::Union{SISBD,SIDBD}; T::Type{<:Number} = ComplexF64)
-    return _split_dm_state(x,
-        _dm_diagonal_entries(x, 0, 0, (n, τ) -> 1.0; imp_all = true); T)
+    return _dm_pair_state(x, collect(_OCCUPATIONS), (_, _) -> 1.0, T)
 end
 
 # ---------------- readout ----------------
 
 """
-    trace_expectation(op, pair::SectorSumState, rho::SectorSumState) -> ComplexF64
+    trace_expectation(op, pair::FMA.CanonicalMPS, rho::FMA.CanonicalMPS) -> ComplexF64
 
-Tr[Oρ] = Σ_j √(μ_j ν_j)·⟨I_j|O|ρ_j⟩ over the charge-matched sector pairs (μ, ν
-= the raw sector weights of the pairing and rho states; O must conserve the
-doubled-chain charge, as the diagonal readout operators do). `op === nothing`
-contracts the identity, giving Tr[ρ].
+Tr[Oρ] = ⟨I_vec|(O⊗I)|ρ⟩ as a plain dense three-chain contraction; `op === nothing`
+contracts the identity, giving Tr[ρ]. The states' raw `scaling` norms enter the
+contraction exactly as represented (no sector pairing any more — the dense
+superposition IS the weighted sector sum).
 """
-function trace_expectation(op::Union{Nothing,DMRG.AbstractMPO,DMRG.MPOHamiltonian},
-                           pair::SectorSumState, rho::SectorSumState)
-    pidx = Dict(q => j for (j, q) in enumerate(pair.charges))
-    acc = zero(ComplexF64)
-    for (j, q) in enumerate(rho.charges)
-        i = get(pidx, q, nothing)
-        i === nothing && continue
-        c = sqrt(pair.weights[i] * rho.weights[j])
-        iszero(c) && continue
-        v = op === nothing ? dot(pair.comps[i], rho.comps[j]) :
-                             DMRG.expectation(pair.comps[i], op, rho.comps[j])
-        acc += c * v
-    end
-    return acc
+function trace_expectation(op::Union{Nothing,FMA.AbstractMPO,FMA.MPOHamiltonian},
+                           pair::FMA.CanonicalMPS, rho::FMA.CanonicalMPS)
+    return op === nothing ? FMA.dot(pair, rho) : FMA.expectation(pair, op, rho)
 end
 
 """
-    dm_observable([op,] x, rho::SectorSumState) -> ComplexF64
+    dm_observable([op,] x, rho::FMA.CanonicalMPS) -> ComplexF64
 
 ⟨O⟩(t) = Tr[Oρ(t)]/Tr[ρ(t)] on the density-matrix route; `op === nothing`
 returns Tr[ρ(t)] itself (conserved, = 1). Tr[Oρ] with O = n_dσ / Jσ is real or
 imaginary according to the observable's symmetry, exactly as on the
 thermo-field route.
 """
-function dm_observable(op::Union{Nothing,DMRG.AbstractMPO,DMRG.MPOHamiltonian}, x::Union{SISBD,SIDBD},
-                       rho::SectorSumState)
+function dm_observable(op::Union{Nothing,FMA.AbstractMPO,FMA.MPOHamiltonian}, x::Union{SISBD,SIDBD},
+                       rho::FMA.CanonicalMPS)
     pair = pairing_state(x)
     tr = trace_expectation(op, pair, rho)
     n = trace_expectation(nothing, pair, rho)
     return tr / n
 end
-dm_observable(x::Union{SISBD,SIDBD}, rho::SectorSumState) = dm_observable(nothing, x, rho)
+dm_observable(x::Union{SISBD,SIDBD}, rho::FMA.CanonicalMPS) = dm_observable(nothing, x, rho)
 
 """
     dm_occupation_op(x::Union{SISBD,SIDBD}; spin=:up)
@@ -389,7 +346,7 @@ function dm_occupation_op(x::Union{SISBD,SIDBD}; spin::Symbol = :up)
     (spin === :up || spin === :down) || throw(ArgumentError("spin must be :up or :down"))
     spec = dm_chain_spec(x)
     amps = spin === :up ? _n_up : _n_down
-    return site_operator_mpo(spec.spaces, spec.imp_site, amps)
+    return site_operator_dense(spec, spec.imp_site, amps)
 end
 
 """
@@ -407,7 +364,7 @@ function dm_current_op(x::Union{SISBD,SIDBD}; spin::Symbol = :both)
         spinok && c.fam === :row
     end
     isempty(selected) && throw(ArgumentError("no current channels selected for spin = $spin"))
-    return _fsm_mpo(spec, selected; onsite = false)
+    return _fsm_mpo_dense(spec, selected; onsite = false)
 end
 
 """
@@ -423,11 +380,11 @@ function dm_bath_occupation_op(x::Union{SISBD,SIDBD}, k::Int; spin::Symbol = :up
     (1 <= k <= length(pairs)) || throw(ArgumentError("bath mode index out of range"))
     row = first(pairs[k])
     amps = spin === :up ? _n_up : _n_down
-    return site_operator_mpo(dm_chain_spec(x).spaces, row, amps)
+    return site_operator_dense(dm_chain_spec(x), row, amps)
 end
 
 """
-    dm_reduceddensitymatrix(x, rho::SectorSumState) -> Matrix{ComplexF64}
+    dm_reduceddensitymatrix(x, rho::FMA.CanonicalMPS) -> Matrix{ComplexF64}
 
 Impurity reduced density matrix on the density-matrix route, Tr_bath[ρ̂]/Tr[ρ̂],
 as a 4×4 matrix in the GTEMPO `FockMatrix` occupation labelling (row/col index
@@ -438,13 +395,13 @@ The four diagonal entries are the projector expectations
 ⟨I_vec|(E_a ⊗ I)|ρ̂⟩/Tr[ρ̂] via `trace_expectation`, with E_a at the impurity
 row site (the col side stays identity and closes the trace).
 """
-function dm_reduceddensitymatrix(x::Union{SISBD,SIDBD}, rho::SectorSumState)
+function dm_reduceddensitymatrix(x::Union{SISBD,SIDBD}, rho::FMA.CanonicalMPS)
     spec = dm_chain_spec(x)
     pair = pairing_state(x)
     n = trace_expectation(nothing, pair, rho)     # Tr[ρ̂] — conserved, = 1
     ρ = zeros(ComplexF64, 4, 4)
     for (a, q) in enumerate(_fock_order)
-        op = site_operator_mpo(spec.spaces, spec.imp_site, table((q, q) => 1.0))
+        op = site_operator_dense(spec, spec.imp_site, table((q, q) => 1.0))
         ρ[a, a] = trace_expectation(op, pair, rho) / n
     end
     return ρ
@@ -453,7 +410,7 @@ end
 # ---------------- Green's functions ----------------
 
 """
-    _dm_insert(x, ψ::DMRG.MPS, side::Symbol, spin::Symbol) -> DMRG.MPS
+    _dm_insert(x, ψ::FMA.CanonicalMPS, side::Symbol, spin::Symbol) -> FMA.CanonicalMPS
 
 Mechanically apply an impurity subchain operator to a doubled-chain MPS:
 `side = :row` inserts the row-subchain creator c̃†_{dσ} at the impurity row
@@ -462,174 +419,105 @@ site — exactly the operators the GF sandwiches need (G^> inserts d† on the
 row side of ρ0, G^< inserts d on the col side, and the G^< bra re-inserts d†
 on the row side of the pairing state).
 
-Sign structure: the subchain string (parities on same-family sites strictly
-left of the insertion site) is applied FIRST, as plain diagonal site factors —
-per fusion tree (−1)^{|phys charge|}, tree-local and unambiguous (the string
-parity is NOT readable from the bond charge on the doubled chain: one ql
-sector mixes row/col distributions). The insertion site then takes the bare
-table amplitude, with its occupation and all downstream bonds shifted by the
-operator charge. Mirrors the thermo-field `_apply_dag` surgery otherwise.
+Sign structure (dense backend): the subchain string — parities (−1)^{n↑+n↓} on
+the SAME-FAMILY sites strictly left of the insertion site — is applied first,
+as plain diagonal site factors (a contiguous JW string would count the other
+family's occupations in between and pick up spurious (−1)^{n} phases). The
+insertion site then mixes its physical index with the bare table amplitude.
+The bond data is untouched (the original sector version additionally shifted
+every downstream bond charge — the dense bond carries no charge labels).
+Real-valued input states are complexified first; the site arrays are replaced
+whole (never mutated in place) so the input chain stays intact. No re-gauging
+afterwards — the cache constructor resets the gauge, exactly as on the
+thermo-field route.
 """
-function _dm_insert(x::Union{SISBD,SIDBD}, ψ::DMRG.MPS, side::Symbol, spin::Symbol)
+function _dm_insert(x::Union{SISBD,SIDBD}, ψ::FMA.CanonicalMPS, side::Symbol, spin::Symbol)
     (side === :row || side === :col) || throw(ArgumentError("side must be :row or :col"))
     (spin === :up || spin === :down) || throw(ArgumentError("spin must be :up or :down"))
     spec = dm_chain_spec(x)
-    L = length(spec.kinds)
     site = side === :row ? spec.imp_site : spec.imp_site + 1
     tbl = side === :row ? (spin === :up ? _adag_up : _adag_down) :
           (spin === :up ? _a_up : _a_down)
-    deltas = Charge[_add(p.first[1], (-p.first[2][1], -p.first[2][2])) for p in tbl]
-    isempty(deltas) && error("empty insertion table")
-    all(==(deltas[1]), deltas) || error("insertion table is not charge-pure")
-    q_d = deltas[1]
-    lookup = Dict(_sector((q1, q2)) => (q1, q2) for q1 in 0:L for q2 in 0:L)
-
-    B = DMRG.MPSBondTensor{spacetype(ψ[1])}
-    sv = Vector{Union{Missing,B}}(missing, length(ψ))
-    φ = DMRG.MPS(deepcopy(ψ.data), sv)     # strip canonical bond tensors
-    # step 1: subchain-string parities on same-family sites strictly left
-    for k in 1:(site - 1)
+    φ = copy(ψ)
+    scalartype(ψ) <: Complex || (φ = complex(φ))
+    FMA.unset_svectors!(φ)                       # the site surgery voids the bond Schmidt data
+    for k in 1:(site - 1)                        # subchain string: same-family sites strictly left
         (side === :row ? isodd(k) : iseven(k)) || continue
-        T = φ[k]
-        T2 = zero(T)
-        for (f1, f2) in fusiontrees(T)
-            p = _charge_of(f1.uncoupled[2], lookup)
-            T2[f1, f2] = (isodd(p[1] + p[2]) ? -1.0 : 1.0) .* T[f1, f2]
-        end
-        φ[k] = T2
+        φ[k] = φ[k] .* reshape(_LOCAL_PARITY, 1, _LOCAL_DIM, 1)
     end
-    # step 2: bare insertion at `site` with the downstream charge shift
-    for k in site:length(ψ)
-        T = φ[k]
-        lft = k > site ? _shifted_space(space(T, 1), q_d, lookup) : space(T, 1)
-        rgt = _shifted_space(space(T, 3), q_d, lookup)
-        T2 = zeros(ComplexF64, lft ⊗ space(T, 2) ← rgt)
-        dst = Dict{Tuple{Charge,Charge,Charge},Any}()
-        for (f1, f2) in fusiontrees(T2)
-            dst[(_charge_of(f1.uncoupled[1], lookup), _charge_of(f1.uncoupled[2], lookup),
-                 _charge_of(f2.uncoupled[1], lookup))] = (f1, f2)
-        end
-        for (f1, f2) in fusiontrees(T)
-            ql = _charge_of(f1.uncoupled[1], lookup)
-            p = _charge_of(f1.uncoupled[2], lookup)
-            cr = _charge_of(f2.uncoupled[1], lookup)
-            ql2 = k > site ? _add(ql, q_d) : ql
-            p2 = k == site ? _add(p, q_d) : p
-            val = T[f1, f2]
-            if k == site
-                a = _amplitude(tbl, p2, p)
-                (a === nothing || iszero(a)) && continue
-                val = a .* val
-            end
-            d = get(dst, (ql2, p2, _add(cr, q_d)), nothing)
-            d === nothing && continue
-            T2[d...] .= val
-        end
-        φ[k] = T2
+    M = dense_table(ComplexF64, tbl)
+    A = φ[site]
+    B = zeros(ComplexF64, size(A))
+    for po in 1:_LOCAL_DIM, pi in 1:_LOCAL_DIM
+        iszero(M[po, pi]) || (B[:, po, :] .+= M[po, pi] .* A[:, pi, :])
     end
+    φ[site] = B
     return φ
 end
 
 """
-    dm_gf_greater_lesser_t(x, times; imp_up=0, imp_down=0, δt, trunc) -> (gt, lt)
+    dm_gf_greater_lesser_t(x, times; imp_up=0, imp_down=0, δt, trunc=dm_default_trunc()) -> (gt, lt)
 
 Spin-summed real-time impurity Green's function of the density-matrix route,
 G^>(t) = −i⟨d(t)d†(0)⟩ and G^<(t) = +i⟨d†(0)d(t)⟩, from the exact operator
 identities
     G^>(t) = −i ⟨I_vec| d̂_row e^{−iLt} (d̂†_row ρ̂0) ,
     G^<(t) = +i ⟨I_vec| d̂_row e^{−iLt} (d̂_col ρ̂0) ,
-with d̂_row/d̂_col the row/col subchain lifts at the impurity pair. L annihilates
-the pairing state (Tr[Hρ] − Tr[ρH] = 0), so the sandwich pairs the STATIC
-identity-pairing sectors with FORWARD-evolved inserted states (the
-e^{−iLt} of the identity is the plain Liouville evolution); per ρ0-sector j the contraction reads
-⟨d†-inserted Î_j | χ̂_j(t)⟩ and ⟨d†-inserted Î_{j'} | η̂_j(t)⟩ with j' the
-annihilated-charge pairing sector (the transposed right-insertion shifts the
-doubled charge by −q, so j' carries 2(q_j − q) — the analogue of the
-thermo-field route's `qeta` bookkeeping). Sectors whose insertion annihilates
-ρ0 contribute zero. `times` must be sorted, non-negative and on the δt grid.
+with d̂_row/d̂_col the row/col subchain lifts at the impurity pair. Per spin the
+surviving channel is picked by the impurity occupation (empty → the G^>
+creation channel on the row side; occupied → the G^< annihilation channel on
+the col side); its bra is the SAME spin's d† insertion on the pairing state —
+a single dense ket/bra pair per channel, no sector pairing or √(μν) weights
+(the unnormalized whole-state inner product reproduces the old weighted
+sector sum). L annihilates the pairing state, so the sandwich pairs the STATIC
+bra with the FORWARD-evolved inserted ket (e^{−iLt}, the same sign as the
+state evolution). `times` must be sorted, non-negative and on the δt grid.
 The scheme inherits the two-site TDVP seeding drag documented for the
 thermo-field route.
 """
 function dm_gf_greater_lesser_t(x::Union{SISBD,SIDBD}, times::AbstractVector{<:Real};
                                 imp_up::Int = 0, imp_down::Int = 0, δt::Real,
-                                trunc::DMRG.TruncationDimCutoff = default_trunc())
+                                trunc::FMA.TruncationScheme = dm_default_trunc())
     steps = round.(Int, times ./ δt)
     all(abs(s * δt - t) ≤ 1e-8 * max(1.0, abs(t)) for (s, t) in zip(steps, times)) ||
         throw(ArgumentError("times must lie on the δt grid"))
     (issorted(times) && first(times) ≥ 0) || throw(ArgumentError("times must be sorted and non-negative"))
 
-    h = liouvillian_mpo(x)
+    h = FMA.MPO(liouvillian_mpo(x))       # densify the Schur blocks once, up front
     ρ0 = rho0_state(x; imp_up, imp_down)
     pair = pairing_state(x)
-    alg = _tdvp2(δt, trunc)              # the identity evolves the inserted states FORWARD:
-                                         # e^{−iLt} (same sign as the state evolution)
+    alg = FMA.TDVP2(stepsize = -im * δt, trunc = trunc, ishermitian = true, verbosity = 0)
 
-    # GF channels: per spin, the surviving insertions with their static bras
-    #   gt: ket = row d† ρ0-comp j  (charge 2q_j + q),  bra = row d† pair-comp j
-    #       (charge 2q_j + q)  → same-charge dot, weight √(μ_j ν_j)
-    #   lt: ket = col d ρ0-comp j   (charge 2q_j − q),  bra = row d† pair-comp j'
-    #       with 2q_{j'} = 2q_j − 2q  (charge 2q_j − q)  → weight √(μ_{j'} ν_j)
-    channels = []
+    # GF channels: per spin, the surviving insertion — ket = inserted ρ0,
+    # bra = row d†-inserted pairing state (STATIC; L annihilates it)
+    ket = FMA.CanonicalMPS[]
+    bra = FMA.CanonicalMPS[]
+    kind = Symbol[]
     for spin in (:up, :down)
         occ = spin === :up ? imp_up : imp_down
-        qd = spin === :up ? (1, 0) : (0, 1)
-        if occ == 0                       # creation survives: G^> channel
-            ket = SectorSumState([_dm_insert(x, c, :row, spin) for c in ρ0.comps],
-                                 ρ0.weights, [_add(q, qd) for q in ρ0.charges], ρ0.phase)
-            bras = Any[]
-            comps = Int[]
-            braws = Float64[]
-            for (j, q) in enumerate(ρ0.charges)
-                jb = findfirst(==(q), pair.charges)
-                jb === nothing && continue
-                push!(bras, _dm_insert(x, pair.comps[jb], :row, spin))
-                push!(comps, j)
-                push!(braws, sqrt(pair.weights[jb] * ρ0.weights[j]))
-            end
-            push!(channels, (kind = :gt, ket = ket, bras = bras, braws = braws, comps = comps))
-        end
-        if occ == 1                       # annihilation survives: G^< channel
-            ket = SectorSumState([_dm_insert(x, c, :col, spin) for c in ρ0.comps],
-                                 ρ0.weights, [_add(q, (-qd[1], -qd[2])) for q in ρ0.charges], ρ0.phase)
-            bras = Any[]
-            comps = Int[]
-            braws = Float64[]
-            for (j, q) in enumerate(ρ0.charges)
-                jprime = findfirst(==(q .- (2 .* qd)), pair.charges)
-                jprime === nothing && continue   # annihilated charge not in the pairing: no pairing
-                push!(bras, _dm_insert(x, pair.comps[jprime], :row, spin))
-                push!(comps, j)
-                push!(braws, sqrt(pair.weights[jprime] * ρ0.weights[j]))
-            end
-            push!(channels, (kind = :lt, ket = ket, bras = bras, braws = braws, comps = comps))
-        end
+        side = occ == 0 ? :row : :col     # empty impurity spin → G^>; occupied → G^<
+        push!(ket, _dm_insert(x, ρ0, side, spin))
+        push!(bra, _dm_insert(x, pair, :row, spin))
+        push!(kind, occ == 0 ? :gt : :lt)
     end
     gt = zeros(ComplexF64, length(times))
     lt = zeros(ComplexF64, length(times))
-    isempty(channels) && return gt, lt
+    isempty(ket) && return gt, lt
 
-    # evolve every inserted component forward in lockstep
-    caches = Any[Any[environments(h, c) for c in ch.ket.comps] for ch in channels]
-
+    # evolve every inserted ket forward in lockstep; read the static bra against it
+    caches = [FMA.DMRGCache(k, h) for k in ket]
     prev = 0
     for (i, n) in enumerate(steps)
         for _ in (prev + 1):n
-            foreach(chc -> foreach(c -> sweep!(c, alg), chc), caches)
+            foreach(c -> FMA.sweep!(c, alg), caches)
         end
         prev = n
-        for (ci, ch) in enumerate(channels)
-            acc = zero(ComplexF64)
-            for (b, j) in enumerate(ch.comps)
-                ketc = _collapse_final(ch.ket.comps[j])
-                bra = _collapse_final(ch.bras[b])
-                common = intersect(_final_charges(bra), _final_charges(ketc))
-                acc += ch.braws[b] * dot(_restrict_final(bra, common),
-                                         _restrict_final(ketc, common))
-            end
-            if ch.kind === :gt
-                gt[i] += -im * acc
+        for (ci, ch) in enumerate(kind)
+            v = FMA.dot(bra[ci], caches[ci].ket)
+            if ch === :gt
+                gt[i] += -im * v
             else
-                lt[i] += im * acc
+                lt[i] += im * v
             end
         end
     end

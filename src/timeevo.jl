@@ -18,8 +18,35 @@ const MIND = 10   # minimum bond dimension kept for the projection directions
 projection seeding crutch `add_back = MIND` (KS 2107.02807 App. C)"
 default_trunc() = truncdimcutoff(D = 256, ϵ = 1.0e-10, add_back = MIND)
 
+"dm-route default truncation: SAME numbers as `default_trunc()` (D=256, ϵ=1e-10,
+add_back = MIND), typed for the dense FiniteMPSAlgorithms backend"
+dm_default_trunc() = FMA.truncdimcutoff(D = 256, ϵ = 1.0e-10, add_back = MIND)
+
 function _tdvp2(δt::Real, trunc::DMRG.TruncationDimCutoff)
     return TDVP2(stepsize = -im * δt, ishermitian = true, trunc = trunc)
+end
+
+"""
+    evolve!(ψ, h; δt, nsteps, trunc=default_trunc())
+    evolve!(ψ::FMA.CanonicalMPS, h::FMA.AbstractMPO; δt, nsteps, trunc=dm_default_trunc())
+    evolve!(ψ, h, tspan; δt, trunc=default_trunc())
+
+Evolve `ψ` under the MPO Hamiltonian `h` in real time (|ψ⟩ → exp(−iHt)|ψ⟩) with
+two-site TDVP, one full left+right sweep per step, truncating with `trunc`.
+`tspan = (t₀, t₁)` evolves for `(t₁ − t₀)/δt` steps; the MPS is modified in place
+and returned. The `FMA.CanonicalMPS` method drives the dense backend (dm route);
+`h` may be an `FMA.MPOHamiltonian` (converted to a plain `FMA.MPO` once, so the
+two-site effective Hamiltonian does not re-densify the Schur blocks at every
+local multiplication).
+"""
+function evolve!(ψ::FMA.CanonicalMPS, h::FMA.AbstractMPO; δt::Real, nsteps::Integer,
+                 trunc::FMA.TruncationScheme = dm_default_trunc())
+    alg = FMA.TDVP2(stepsize = -im * δt, trunc = trunc, ishermitian = true, verbosity = 0)
+    cache = FMA.DMRGCache(ψ, h isa FMA.MPOHamiltonian ? FMA.MPO(h) : h)
+    for _ in 1:nsteps
+        FMA.sweep!(cache, alg)
+    end
+    return ψ
 end
 
 """
