@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="260" font-family="sans-serif" font-size="12">
+<rect width="940" height="260" fill="white"/>
+<text x="470.0" y="18" text-anchor="middle" font-weight="bold">Zero-T quench (Γ=0.1, K=4, half-filled εd=−U/2): OSEE vs t at cut s=2 — ED vs TDVP2 χ</text>
+<text x="120.0" y="34" text-anchor="middle">U=2.0 (εd=-1.0)</text>
+<line x1="20" y1="210" x2="220" y2="210" stroke="black"/>
+<line x1="20" y1="40" x2="20" y2="210" stroke="black"/>
+<line x1="20.0" y1="210" x2="20.0" y2="214" stroke="black"/>
+<text x="20.0" y="226" text-anchor="middle">1.0</text>
+<line x1="70.0" y1="210" x2="70.0" y2="214" stroke="black"/>
+<text x="70.0" y="226" text-anchor="middle">2.0</text>
+<line x1="120.0" y1="210" x2="120.0" y2="214" stroke="black"/>
+<text x="120.0" y="226" text-anchor="middle">3.0</text>
+<line x1="170.0" y1="210" x2="170.0" y2="214" stroke="black"/>
+<text x="170.0" y="226" text-anchor="middle">4.0</text>
+<line x1="220.0" y1="210" x2="220.0" y2="214" stroke="black"/>
+<text x="220.0" y="226" text-anchor="middle">5.0</text>
+<line x1="16" y1="210.0" x2="20" y2="210.0" stroke="black"/>
+<text x="14" y="214.0" text-anchor="end">0.0</text>
+<line x1="16" y1="125.0" x2="20" y2="125.0" stroke="black"/>
+<text x="14" y="129.0" text-anchor="end">2.2</text>
+<line x1="16" y1="40.0" x2="20" y2="40.0" stroke="black"/>
+<text x="14" y="44.0" text-anchor="end">4.4</text>
+<polyline points="20.0,112.0 70.0,72.2 120.0,87.7 170.0,62.2 220.0,65.8" fill="none" stroke="black" stroke-width="2"/>
+<circle cx="20.0" cy="112.0" r="2.5" fill="black"/>
+<circle cx="70.0" cy="72.2" r="2.5" fill="black"/>
+<circle cx="120.0" cy="87.7" r="2.5" fill="black"/>
+<circle cx="170.0" cy="62.2" r="2.5" fill="black"/>
+<circle cx="220.0" cy="65.8" r="2.5" fill="black"/>
+<polyline points="20.0,114.9 70.0,77.8 120.0,87.2 170.0,71.4 220.0,72.0" fill="none" stroke="#ff7f0e" stroke-width="2" stroke-dasharray="5,4"/>
+<polyline points="20.0,114.8 70.0,72.3 120.0,88.7 170.0,62.7 220.0,65.6" fill="none" stroke="#1f77b4" stroke-width="2" stroke-dasharray="5,4"/>
+<text x="332.0" y="34" text-anchor="middle">U=4.0 (εd=-2.0)</text>
+<line x1="232" y1="210" x2="432" y2="210" stroke="black"/>
+<line x1="232" y1="40" x2="232" y2="210" stroke="black"/>
+<line x1="232.0" y1="210" x2="232.0" y2="214" stroke="black"/>
+<text x="232.0" y="226" text-anchor="middle">1.0</text>
+<line x1="282.0" y1="210" x2="282.0" y2="214" stroke="black"/>
+<text x="282.0" y="226" text-anchor="middle">2.0</text>
+<line x1="332.0" y1="210" x2="332.0" y2="214" stroke="black"/>
+<text x="332.0" y="226" text-anchor="middle">3.0</text>
+<line x1="382.0" y1="210" x2="382.0" y2="214" stroke="black"/>
+<text x="382.0" y="226" text-anchor="middle">4.0</text>
+<line x1="432.0" y1="210" x2="432.0" y2="214" stroke="black"/>
+<text x="432.0" y="226" text-anchor="middle">5.0</text>
+<line x1="228" y1="210.0" x2="232" y2="210.0" stroke="black"/>
+<text x="226" y="214.0" text-anchor="end">0.0</text>
+<line x1="228" y1="125.0" x2="232" y2="125.0" stroke="black"/>
+<text x="226" y="129.0" text-anchor="end">2.2</text>
+<line x1="228" y1="40.0" x2="232" y2="40.0" stroke="black"/>
+<text x="226" y="44.0" text-anchor="end">4.4</text>
+<polyline points="232.0,124.1 282.0,114.1 332.0,76.6 382.0,85.9 432.0,79.8" fill="none" stroke="black" stroke-width="2"/>
+<circle cx="232.0" cy="124.1" r="2.5" fill="black"/>
+<circle cx="282.0" cy="114.1" r="2.5" fill="black"/>
+<circle cx="332.0" cy="76.6" r="2.5" fill="black"/>
+<circle cx="382.0" cy="85.9" r="2.5" fill="black"/>
+<circle cx="432.0" cy="79.8" r="2.5" fill="black"/>
+<polyline points="232.0,126.1 282.0,116.7 332.0,82.3 382.0,82.9 432.0,82.2" fill="none" stroke="#ff7f0e" stroke-width="2" stroke-dasharray="5,4"/>
+<polyline points="232.0,126.0 282.0,114.4 332.0,78.4 382.0,84.3 432.0,81.0" fill="none" stroke="#1f77b4" stroke-width="2" stroke-dasharray="5,4"/>
+<text x="544.0" y="34" text-anchor="middle">U=6.0 (εd=-3.0)</text>
+<line x1="444" y1="210" x2="644" y2="210" stroke="black"/>
+<line x1="444" y1="40" x2="444" y2="210" stroke="black"/>
+<line x1="444.0" y1="210" x2="444.0" y2="214" stroke="black"/>
+<text x="444.0" y="226" text-anchor="middle">1.0</text>
+<line x1="494.0" y1="210" x2="494.0" y2="214" stroke="black"/>
+<text x="494.0" y="226" text-anchor="middle">2.0</text>
+<line x1="544.0" y1="210" x2="544.0" y2="214" stroke="black"/>
+<text x="544.0" y="226" text-anchor="middle">3.0</text>
+<line x1="594.0" y1="210" x2="594.0" y2="214" stroke="black"/>
+<text x="594.0" y="226" text-anchor="middle">4.0</text>
+<line x1="644.0" y1="210" x2="644.0" y2="214" stroke="black"/>
+<text x="644.0" y="226" text-anchor="middle">5.0</text>
+<line x1="440" y1="210.0" x2="444" y2="210.0" stroke="black"/>
+<text x="438" y="214.0" text-anchor="end">0.0</text>
+<line x1="440" y1="125.0" x2="444" y2="125.0" stroke="black"/>
+<text x="438" y="129.0" text-anchor="end">2.2</text>
+<line x1="440" y1="40.0" x2="444" y2="40.0" stroke="black"/>
+<text x="438" y="44.0" text-anchor="end">4.4</text>
+<polyline points="444.0,145.2 494.0,131.3 544.0,93.3 594.0,81.7 644.0,95.0" fill="none" stroke="black" stroke-width="2"/>
+<circle cx="444.0" cy="145.2" r="2.5" fill="black"/>
+<circle cx="494.0" cy="131.3" r="2.5" fill="black"/>
+<circle cx="544.0" cy="93.3" r="2.5" fill="black"/>
+<circle cx="594.0" cy="81.7" r="2.5" fill="black"/>
+<circle cx="644.0" cy="95.0" r="2.5" fill="black"/>
+<polyline points="444.0,145.2 494.0,134.3 544.0,96.8 594.0,88.0 644.0,91.1" fill="none" stroke="#ff7f0e" stroke-width="2" stroke-dasharray="5,4"/>
+<polyline points="444.0,145.2 494.0,133.7 544.0,93.1 594.0,83.7 644.0,93.9" fill="none" stroke="#1f77b4" stroke-width="2" stroke-dasharray="5,4"/>
+<text x="756.0" y="34" text-anchor="middle">U=8.0 (εd=-4.0)</text>
+<line x1="656" y1="210" x2="856" y2="210" stroke="black"/>
+<line x1="656" y1="40" x2="656" y2="210" stroke="black"/>
+<line x1="656.0" y1="210" x2="656.0" y2="214" stroke="black"/>
+<text x="656.0" y="226" text-anchor="middle">1.0</text>
+<line x1="706.0" y1="210" x2="706.0" y2="214" stroke="black"/>
+<text x="706.0" y="226" text-anchor="middle">2.0</text>
+<line x1="756.0" y1="210" x2="756.0" y2="214" stroke="black"/>
+<text x="756.0" y="226" text-anchor="middle">3.0</text>
+<line x1="806.0" y1="210" x2="806.0" y2="214" stroke="black"/>
+<text x="806.0" y="226" text-anchor="middle">4.0</text>
+<line x1="856.0" y1="210" x2="856.0" y2="214" stroke="black"/>
+<text x="856.0" y="226" text-anchor="middle">5.0</text>
+<line x1="652" y1="210.0" x2="656" y2="210.0" stroke="black"/>
+<text x="650" y="214.0" text-anchor="end">0.0</text>
+<line x1="652" y1="125.0" x2="656" y2="125.0" stroke="black"/>
+<text x="650" y="129.0" text-anchor="end">2.2</text>
+<line x1="652" y1="40.0" x2="656" y2="40.0" stroke="black"/>
+<text x="650" y="44.0" text-anchor="end">4.4</text>
+<polyline points="656.0,170.3 706.0,135.0 756.0,120.0 806.0,98.3 856.0,80.2" fill="none" stroke="black" stroke-width="2"/>
+<circle cx="656.0" cy="170.3" r="2.5" fill="black"/>
+<circle cx="706.0" cy="135.0" r="2.5" fill="black"/>
+<circle cx="756.0" cy="120.0" r="2.5" fill="black"/>
+<circle cx="806.0" cy="98.3" r="2.5" fill="black"/>
+<circle cx="856.0" cy="80.2" r="2.5" fill="black"/>
+<polyline points="656.0,168.4 706.0,136.8 756.0,121.8 806.0,100.0 856.0,84.9" fill="none" stroke="#ff7f0e" stroke-width="2" stroke-dasharray="5,4"/>
+<polyline points="656.0,168.3 706.0,136.5 756.0,121.0 806.0,97.2 856.0,80.2" fill="none" stroke="#1f77b4" stroke-width="2" stroke-dasharray="5,4"/>
+<line x1="20" y1="240" x2="60" y2="240" stroke="black" stroke-width="2"/>
+<text x="66" y="244">ED (exact)</text>
+<line x1="280" y1="240" x2="320" y2="240" stroke="#ff7f0e" stroke-width="2" stroke-dasharray="5,4"/>
+<text x="326" y="244">TDVP2 χ=50</text>
+<line x1="410" y1="240" x2="450" y2="240" stroke="#1f77b4" stroke-width="2" stroke-dasharray="5,4"/>
+<text x="456" y="244">TDVP2 χ=100</text>
+</svg>
