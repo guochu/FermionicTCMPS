@@ -115,3 +115,27 @@ function entry_tensor(::Type{T}, ql::Charge, qr::Charge, pspace::S, amps::OpTabl
 end
 entry_tensor(ql::Charge, qr::Charge, pspace::ElementarySpace, amps::OpTable) =
     entry_tensor(Float64, ql, qr, pspace, amps)
+
+# ==============================================================================
+# Dense-backend local basis (dm route). The dense chain's physical index runs
+# 1..4 = |0⟩, |↑⟩, |↓⟩, |↑↓⟩, i.e. index = 1 + n↑ + 2n↓ — the same convention as
+# the dense anchors (`anchor_util.jl`'s _occ_of/_LOC, the GF channel tables).
+# The TUPLE below is identical to `_fock_order`, but the two index conventions
+# differ: `_fock_order` addresses the 4×4 OUTPUT matrices of
+# `reduceddensitymatrix`/`dm_reduceddensitymatrix` as 1 + 2n↑ + n↓ (GTEMPO
+# FockMatrix labelling). Do not mix them.
+# ==============================================================================
+const _LOCAL_DIM = 4
+const _OCCUPATIONS = (P_VAC, P_UP, P_DOWN, P_FULL)
+const _LOCAL_PARITY = [1.0, -1.0, -1.0, 1.0]     # (−1)^(n↑+n↓) per basis index
+_basis_index(q::Charge) = 1 + q[1] + 2q[2]
+
+"OpTable → dense `_LOCAL_DIM×_LOCAL_DIM` matrix M[q_out, q_in] (the local operator
+table the dense MPO renderer and the GF insertions consume)"
+function dense_table(::Type{T}, amps::OpTable) where {T<:Number}
+    M = zeros(T, _LOCAL_DIM, _LOCAL_DIM)
+    for ((q_out, q_in), v) in amps
+        M[_basis_index(q_out), _basis_index(q_in)] += v
+    end
+    return M
+end

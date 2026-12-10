@@ -140,35 +140,96 @@ function _propagation_op(c::FSMChannel, k::Int)
     return isodd(k) == (c.fam === :row) ? _parity : _id_table
 end
 
-function _site_tensor(spec::ChainSpec, k::Int, row_ch::Vector{FSMChannel}, col_ch::Vector{FSMChannel},
-                      onsite::Bool, ::Type{T}) where {T<:Number}
+"""
+    _site_blocks(spec, k, row_ch, col_ch, onsite)
+
+Logical block matrix of MPO site `k`: `nothing` = structurally zero, `true` = the
+unit Schur corner, otherwise an OpTable. Slot layout (rows = incoming channel
+slots, columns = outgoing): `[1,1]` the vacuum identity, `[1,nc]` the on-site
+term, `[1, j+1]` the openings of column channel `j`, `[j+1, j+1]` its
+propagation, `[j+1, nc]` the closing of row channel `j`, `[nr,nc]` the final
+identity. Both renderers (symmetric `_site_tensor`, dense `_dense_schur_tensor`)
+consume this; the slot POSITIONS carry all the structure, which is why the
+upper-triangular and slot-alignment invariants hold for both backends alike.
+"""
+function _site_blocks(spec::ChainSpec, k::Int, row_ch::Vector{FSMChannel},
+                      col_ch::Vector{FSMChannel}, onsite::Bool)
     nr, nc = length(row_ch) + 2, length(col_ch) + 2
-    mat = Matrix{Any}(undef, nr, nc)
-    fill!(mat, zero(T))
-    mat[1, 1] = one(T)
-    mat[nr, nc] = one(T)
-    ps = spec.spaces[k]
-    par = _parity
+    blocks = Matrix{Any}(nothing, nr, nc)
+    blocks[1, 1] = true
+    blocks[nr, nc] = true
     if onsite && !isempty(spec.onsite[k])
-        mat[1, nc] = entry_tensor(T, SLOT_CLOSED, SLOT_FINAL, ps, spec.onsite[k])
+        blocks[1, nc] = spec.onsite[k]
     end
     for (j, c) in enumerate(col_ch)
-        cj = j + 1
         for o in c.opens
-            (o.site == k) && (mat[1, cj] = entry_tensor(T, SLOT_CLOSED, c.charge, ps, scale(o.amps, o.coef)))
+            (o.site == k) && (blocks[1, j + 1] = scale(o.amps, o.coef))
         end
-        _should_propagate(c, k) && (mat[cj, cj] = entry_tensor(T, c.charge, c.charge, ps, _propagation_op(c, k)))
+        _should_propagate(c, k) && (blocks[j + 1, j + 1] = _propagation_op(c, k))
     end
-    for (j, c) in enumerate(row_ch)
-        rj = j + 1
-        for cl in c.closes
-            (cl.site == k) && (mat[rj, nc] = entry_tensor(T, c.charge, SLOT_FINAL, ps, scale(cl.amps, cl.coef)))
-        end
+    for (j, c) in enumerate(row_ch), cl in c.closes
+        (cl.site == k) && (blocks[j + 1, nc] = scale(cl.amps, cl.coef))
     end
+    return blocks
+end
+
+function _site_tensor(spec::ChainSpec, k::Int, row_ch::Vector{FSMChannel}, col_ch::Vector{FSMChannel},
+                      onsite::Bool, ::Type{T}) where {T<:Number}
+    blocks = _site_blocks(spec, k, row_ch, col_ch, onsite)
+    ps = spec.spaces[k]
     row_charges = vcat([SLOT_CLOSED], [c.charge for c in row_ch], [SLOT_FINAL])
     col_charges = vcat([SLOT_CLOSED], [c.charge for c in col_ch], [SLOT_FINAL])
+    mat = Matrix{Any}(undef, size(blocks))
+    for i in axes(blocks, 1), j in axes(blocks, 2)
+        b = blocks[i, j]
+        mat[i, j] = b === nothing ? zero(T) :
+                    b === true ? one(T) : entry_tensor(T, row_charges[i], col_charges[j], ps, b)
+    end
     return _schur_tensor(T, mat, row_charges, col_charges, ps)
 end
+
+"dense render of a site's logical block matrix: every OpTable becomes a dense
+4×4 local operator, `true` corners become scalar units, `nothing` stays missing"
+function _dense_schur_tensor(::Type{T}, blocks::Matrix{Any}) where {T<:Number}
+    W = Matrix{Any}(missing, size(blocks))
+    for i in axes(blocks, 1), j in axes(blocks, 2)
+        b = blocks[i, j]
+        b === nothing && continue
+        W[i, j] = b === true ? one(T) : dense_table(T, b)
+    end
+    return FMA.SchurMPOTensor{T}(W, _LOCAL_DIM)
+end
+
+"""
+    _fsm_mpo_dense(spec, channels; onsite, T=Float64) -> FMA.MPOHamiltonian
+
+Dense-backend twin of `_fsm_mpo`: same finite-state-machine channel layout, same
+slot alignment, rendered into `FMA.SchurMPOTensor`s (bond dimension = channels+2,
+physical dimension 4 per site).
+"""
+function _fsm_mpo_dense(spec::ChainSpec, channels::Vector{FSMChannel};
+                        onsite::Bool, T::Type = Float64)
+    L = length(spec.kinds)
+    boundary = _boundary_channels(channels)
+    ws = Vector{FMA.SchurMPOTensor{T}}(undef, L)     # concrete eltype: FMA.MPOHamiltonian rejects Vector{Any}
+    for k in 1:L
+        row_ch = (k == 1) ? boundary : _row_channels(spec, channels, k)
+        col_ch = (k == L) ? boundary : _col_channels(spec, channels, k)
+        ws[k] = _dense_schur_tensor(T, _site_blocks(spec, k, row_ch, col_ch, onsite))
+    end
+    return FMA.MPOHamiltonian(ws)
+end
+
+"""
+    site_operator_dense([T=Float64], spec, position, amps) -> FMA.MPO
+
+Bond-dimension-1 dense MPO with the single-site operator `amps` inserted at
+`position` (the dm route's occupation / bath-occupation / projector readouts).
+"""
+site_operator_dense(::Type{T}, spec::ChainSpec, position::Int, amps::OpTable) where {T<:Number} =
+    FMA.prodmpo(T, fill(_LOCAL_DIM, length(spec.kinds)), position, dense_table(T, amps))
+site_operator_dense(spec::ChainSpec, position::Int, amps::OpTable) =
+    site_operator_dense(Float64, spec, position, amps)
 
 const _id_table = table(
     (P_VAC, P_VAC) => 1.0,

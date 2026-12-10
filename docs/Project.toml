@@ -3,6 +3,7 @@ DMRG = "1240110f-4488-488b-9691-4f58b4220f75"
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
 ExpExp = "05571471-befe-4da2-8d73-f7916647c25f"
 FermionicTCMPS = "26f6b186-d955-4bb6-9b24-d19c2a16279e"
+FiniteMPSAlgorithms = "b7c1d2a3-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 ImpurityModelBase = "a5817ebb-6d84-46c1-a17a-d25f868e249e"
 
 [compat]

@@ -1,6 +1,7 @@
 using Test, Random
 using LinearAlgebra
 using TensorKit, DMRG, FermionicTCMPS
+import FiniteMPSAlgorithms as FMA
 using ImpurityModelBase: discretefermionicbath, discretefermionicvacuum,
                          frequencies, spectrumvalues, spectrumcouplings, fermidirac,
                          freefermions_greater_lesser
