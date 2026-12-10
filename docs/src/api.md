@@ -37,9 +37,15 @@ dm_gf_greater_lesser_t
 
 ```@docs
 evolve!
+FermionicTCMPS.default_trunc
+FermionicTCMPS.dm_default_trunc
 FermionicTCMPS.SectorSumState
 ```
 
-`SectorSumState` is the container both routes hand to `evolve!` (a direct sum
-of definite-charge MPS components with normalized weights); its components
-evolve independently under any charge-conserving chain MPO.
+`SectorSumState` is the thermo-field route's container for `evolve!` (a direct
+sum of definite-charge MPS components with normalized weights); its components
+evolve independently under any charge-conserving chain MPO. The density-matrix
+route hands `evolve!` a plain `FMA.CanonicalMPS` instead (no sectors, the raw
+norm in `scaling`); `evolve!` dispatches on the state type, and the dm route's
+default truncation `dm_default_trunc()` carries the same numbers (D = 256,
+ϵ = 1e-10, add_back = 10) typed for the dense backend.

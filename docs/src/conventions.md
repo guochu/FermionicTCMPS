@@ -41,11 +41,30 @@ col configuration). Therefore:
   endpoint's parity sits at the endpoint itself, which is always same-family.
 * Mechanical insertions (`_apply_dag` on thermo-field chains,
   `_dm_insert` on density-matrix chains) apply the string as explicit factors.
-  On the doubled chain the string parity is NOT readable from the bond charge
-  (one ql sector mixes row/col distributions), so `_dm_insert` applies the
-  string first as plain diagonal site factors — per fusion tree
-  (−1)^{|phys charge|} — and then inserts the bare table with the downstream
-  charge shift.
+  On the doubled chain the string parity is not readable from any stored
+  label, so `_dm_insert` applies the string first as plain diagonal site
+  factors — the local parity (−1)^{n↑+n↓} on same-family sites strictly left
+  of the insertion — and then mixes the insertion site's physical index with
+  the bare amplitude table. The bond data is untouched (the symmetric backend
+  additionally shifted every downstream bond charge; the dense backend carries
+  no charge labels).
+
+## Local basis order (dense dm chain)
+
+The dense backend (density-matrix route) uses plain 4-dimensional physical
+indices. The package carries THREE "four states in a row" conventions; the
+first fixes the dense chain, the second the 4×4 OUTPUT matrices, and they
+must not be mixed:
+
+| Convention | Order | Where |
+|---|---|---|
+| dense chain index = 1 + n↑ + 2n↓ | (\|0⟩, \|↑⟩, \|↓⟩, \|↑↓⟩) → 1,2,3,4 | dense chain physical legs; `dense_table` / `_dm_insert` / `_dm_pair_state`; all dense test references (`_occ_of`, `_LOC`) |
+| `_fock_order` index = 1 + 2n↑ + n↓ | same tuple, different addressing | the 4×4 matrices returned by `reduceddensitymatrix` / `dm_reduceddensitymatrix` (GTEMPO `FockMatrix` labelling) |
+| `convert(Array, ::TensorMap)` sector order | (0,0),(0,1),(1,0),(1,1) as TensorKit orders them | only inside debug probes that densify a symmetric MPS |
+
+The amplitude tables (`_a_up`, `_adag_down`, …) are keyed by CHARGES and are
+order-agnostic; `dense_table` converts them to dense matrices in the first
+convention.
 
 ## Slot alignment (double-bath density-matrix chains)
 

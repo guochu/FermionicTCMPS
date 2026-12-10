@@ -2,9 +2,9 @@
 #
 # Model: Γ=0.1 semicircle, K=4 midpoint modes (ED-friendly: many-body dim
 # 4^(K+1) = 1024), β=Inf, μ=0 (Fermi sea), U = 2/4/6/8 at the particle-hole
-# symmetric half-filled point εd = −U/2; impurity initially (1,0) ⟹ total
-# particle number K+1 = half filling, total charge fixed ⟹ ONE charge-sector
-# MPS throughout (canonical bond entropies = the physical OSEE of vec(ρ(t))).
+# symmetric half-filled point εd = −U/2; impurity initially (1,0). Since the
+# dense-backend migration (2026-12-10) ρ is ONE dense MPS; the physical OSEE
+# is the plain Schmidt entropy at bond 2s after one canonicalize.
 #
 # Reference: strict dense evolution of |ψ₀⟩ (a Fock basis state) under the
 # U·n↑n↓ star Hamiltonian, ψ(t) via eigh; OSEE_ed(t, s) = 2 × S_ent(|ψ(t)⟩,
@@ -12,8 +12,12 @@
 #
 # Scan: χ (bond dimension) ∈ {50, 100} at δt = 0.05, t = 1..5; the deviation
 # MPS − ED quantifies the truncation impact of χ at each U.
+#
+# Results provenance: the committed CSV/SVG were produced by the PRE-migration
+# symmetric backend (single-sector SectorSumState); the script has been
+# migrated to the dense backend but its results have NOT been re-run.
 using FermionicTCMPS
-using DMRG
+import FiniteMPSAlgorithms as FMA
 using ImpurityModelBase: discretefermionicbath, spectrumcouplings
 using LinearAlgebra
 
@@ -107,19 +111,18 @@ for U in US
               U = U, εd = -U / 2, J = J)
     for χ in CHIS
         ρ = rho0_state(x; imp_up = 1, imp_down = 0)
-        @assert length(ρ.comps) == 1 "zero-T Fermi sea must give a single sector"
-        ψ = ρ.comps[1]
         hmpo = liouvillian_mpo(x)
-        trunc = DMRG.truncdimcutoff(D = χ, ϵ = 1.0e-13, add_back = FermionicTCMPS.MIND)
+        trunc = FMA.truncdimcutoff(D = χ, ϵ = 1.0e-13, add_back = FermionicTCMPS.MIND)
         done = 0
         t0 = time()
         for t in TIMES
-            evolve!(ψ, hmpo; δt, nsteps = round(Int, t / δt) - done, trunc)
+            evolve!(ρ, hmpo; δt, nsteps = round(Int, t / δt) - done, trunc)
             done = round(Int, t / δt)
-            canon = canonicalize(deepcopy(ψ), alg = DMRG.Orthogonalize(DMRG.SVD(), DMRG.notrunc(), normalize = true))
-            ents = DMRG.renyi_entropies(canon)
+            canon, _ = FMA.canonicalize(ρ)
             for s in 1:K
-                push!(rows, (U = U, chi = χ, t = t, s = s, mps = ents[2s], ed = ed_all[U][(t, s)]))
+                push!(rows, (U = U, chi = χ, t = t, s = s,
+                             mps = FMA.entanglement_entropy(canon; bond = 2s),
+                             ed = ed_all[U][(t, s)]))
             end
         end
         dev = maximum(abs(r.mps - r.ed) for r in rows if r.U == U && r.chi == χ)

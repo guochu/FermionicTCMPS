@@ -1,10 +1,10 @@
 # Zero-temperature OSEE profiles: dm-route MPS vs the exact free-fermion reference.
 #
 # Setup: β = ∞ with μ = 0 on the Γ=0.1 semicircle — a Fermi sea (modes below μ
-# doubly filled, modes above empty), empty impurity at εd = μ. The total charge
-# is fixed, so the whole evolution is ONE ordinary charge-sector MPS (final bond
-# vacuum): canonical bond entropies ARE the physical OSEE — no sector register,
-# no mixture ambiguity, no dense-vector readout needed.
+# doubly filled, modes above empty), empty impurity at εd = μ. Since the
+# dense-backend migration (2026-12-10) ρ is ONE dense MPS regardless of charge
+# content; the physical OSEE is the plain Schmidt entropy at bond 2s
+# (`entanglement_entropy(bond = 2s)` after one canonicalize).
 #
 # Reference (per spin): the evolved state is a Slater determinant with
 # one-particle correlation G(t) = U₁ G₀ U₁†, G₀ = diag(impurity occupation,
@@ -18,8 +18,12 @@
 # e^{−xN} regularization commutes with the number-conserving evolution
 # (stationary), and the sharp Fermi-sea/vacuum projectors are singular limits.
 # The correlation-matrix formula above IS the polynomial-time reference.
+#
+# Results provenance: the committed CSV/SVG were produced by the PRE-migration
+# symmetric backend (single-sector SectorSumState); the script has been
+# migrated to the dense backend but its results have NOT been re-run.
 using FermionicTCMPS
-using DMRG
+import FiniteMPSAlgorithms as FMA
 using ImpurityModelBase: discretefermionicbath, spectrumcouplings
 using LinearAlgebra
 
@@ -42,9 +46,7 @@ println("zero-T Fermi-sea quench (μ=0): ω = ", round.(ws, digits = 4), "  V = 
 
 function main()
     ρ = rho0_state(x; imp_up = 0, imp_down = 0)
-    @assert length(ρ.comps) == 1 "zero-T Fermi sea must give a single charge sector"
-    ψ = ρ.comps[1]
-    println("single MPS, sites = ", length(ψ))
+    println("dense MPS, sites = ", length(ρ.data))
 
     # exact per-spin reference: S_sp(cut) from the correlation matrix block
     h1 = zeros(nsp, nsp)
@@ -62,21 +64,20 @@ function main()
     end
 
     hmpo = liouvillian_mpo(x)
-    trunc = DMRG.truncdimcutoff(D = DMAX, ϵ = 1.0e-13, add_back = FermionicTCMPS.MIND)
+    trunc = FMA.truncdimcutoff(D = DMAX, ϵ = 1.0e-13, add_back = FermionicTCMPS.MIND)
 
     results = NamedTuple[]
     done = 0
     for t in TIMES
         nsteps = round(Int, t / δt) - done
         t0 = time()
-        evolve!(ψ, hmpo; δt, nsteps, trunc)
+        evolve!(ρ, hmpo; δt, nsteps, trunc)
         done = round(Int, t / δt)
         println("evolved to t=$t ($(round(time() - t0, digits=1)) s)")
-        canon = canonicalize(deepcopy(ψ), alg = DMRG.Orthogonalize(DMRG.SVD(), DMRG.notrunc(), normalize = true))
-        ents = DMRG.renyi_entropies(canon)
+        canon, _ = FMA.canonicalize(ρ)
         for s in 1:K
             g = ref_osee(t, s)                # single-spin OSEE = 2 × S_sp
-            m = ents[2s]                      # two-spin MPS cut after pair s
+            m = FMA.entanglement_entropy(canon; bond = 2s)   # two-spin MPS cut after pair s
             push!(results, (t = t, s = s, gaussian = g, mps = m, delta = m - 2g))
         end
     end

@@ -1,11 +1,16 @@
 # FermionicTCMPS
 
-Thermo-field chain-mapping solver for fermionic Anderson impurity models on a
-TensorKit U₁×U₁ symmetric tensor stack. The single-impurity Anderson model with a
-discrete fermionic bath is doubled via the Kohn–Santoro thermo-field mapping
-([arXiv:2012.01424](https://arxiv.org/abs/2012.01424)); the impurity dynamics is
-then obtained by real-time evolution of a separable product state with two-site
-TDVP, with the impurity state stored as an MPS.
+Thermo-field chain-mapping solver for fermionic Anderson impurity models. The
+single-impurity Anderson model with a discrete fermionic bath is doubled via the
+Kohn–Santoro thermo-field mapping ([arXiv:2012.01424](https://arxiv.org/abs/2012.01424));
+the impurity dynamics is then obtained by real-time evolution of a separable
+product state with two-site TDVP, with the impurity state stored as an MPS.
+The package carries TWO routes with two tensor backends:
+
+* **Thermo-field route** — TensorKit U₁×U₁ symmetric tensors (DMRG engine): the
+  state is a sector sum of definite-charge MPS components.
+* **Density-matrix route** — plain dense MPS (FiniteMPSAlgorithms engine): the
+  vectorized ρ lives on one dense chain, no sectors, no sector bookkeeping.
 
 ## Scope
 
@@ -28,11 +33,11 @@ jop = current_op(model)          # J(t) = 2 Im⟨J⟩
 gt, lt = gf_greater_lesser_t(model, 0:0.1:1.0; δt = 0.02)
 ```
 
-Exports: `SISBD`, `SIDBD`, `mpo`, `fiducial_state`, `evolve!`,
+Exports: `SISBD`, `SIDBD`, `mpo`, `fiducial_state`, `evolve!`, `default_trunc`,
 `occupation_op`, `current_op`, `gf_greater_lesser_t`, `rho0_state`,
 `pairing_state`, `liouvillian_mpo`, `trace_expectation`, `dm_observable`,
 `dm_occupation_op`, `dm_current_op`, `dm_bath_occupation_op`,
-`dm_gf_greater_lesser_t`.
+`dm_gf_greater_lesser_t`, `dm_default_trunc`.
 
 ## Constructions
 
@@ -123,11 +128,15 @@ Liouville equation i∂_tρ = [H, ρ] runs under the ORIGINAL star Hamiltonian
 (plain couplings J·V_k, no branch structure) via the vectorized generator
 L = H⊗I − I⊗Hᵀ as an FSM MPO on a doubled chain — every physical site becomes
 an interleaved (row, col) pair of sites (row = ket occupation, col = bra
-occupation), so the plain two-site TDVP2 machinery applies unchanged.
+occupation), so the plain two-site TDVP2 machinery applies unchanged. The
+vectorized ρ is ONE DENSE MPS on the FiniteMPSAlgorithms backend: the thermal
+bath is a superposition of all occupation configurations and the dense bond
+superposes them — no charge sectors, no sector weights, one TDVP2 sweep per
+time step (the symmetric backend swept once per sector).
 
 ```julia
-ρ   = rho0_state(model; imp_up = 1, imp_down = 0)
-evolve!(ρ, liouvillian_mpo(model); δt = 0.02, nsteps = 20)
+ρ   = rho0_state(model; imp_up = 1, imp_down = 0)   # FMA.CanonicalMPS
+evolve!(ρ, liouvillian_mpo(model); δt = 0.02, nsteps = 20, trunc = dm_default_trunc())
 n   = dm_observable(dm_occupation_op(model; spin = :up), model, ρ)   # Tr[nρ]/Tr[ρ]
 j   = dm_observable(dm_current_op(model), model, ρ)                  # J = 2 Im Tr[Jρ]
 gt, lt = dm_gf_greater_lesser_t(model, 0:0.05:0.3; δt = 0.01)
@@ -140,21 +149,34 @@ and the identity on the other family; endpoint composites follow the standard
 convention (the local tables are self-transposing, c̃ᵀ = c̃†, so the col family
 is the same channel topology with transposed composites and negated
 coefficients). Tr[Oρ] contracts against the pairing MPS |I_vec⟩ =
-⊗_s(Σ_a|a⟩_row|a⟩_col) per charge sector with raw sector weights
-(Σ weights = Tr[ρ²], conserved exactly — the Liouville evolution is unitary on
-each sector component).
+⊗_s(Σ_a|a⟩_row|a⟩_col) as a plain dense contraction; the raw norm
+(Tr[ρ₀²] ≠ 1) lives in the chain's `scaling` field and is divided out at the
+observable level, with Tr[ρ(t)]−1 doubling as the charge-drift diagnostic (the
+MPO conserves charge matrix-element-wise, but truncation no longer has sector
+protection).
 
-Measured accuracy (dense star-chain references, `test/densitymatrix.jl`):
+Cut entropies: on the interleaved chain the spatial cut after s physical sites
+is bond 2s — the OSEE of a physical cut is the plain Schmidt entropy
+`FMA.entanglement_entropy(canon; bond = 2s)` after one `FMA.canonicalize`
+(odd bonds are the purification entanglement INSIDE a (row, col) pair, not
+spatial entropy). No physical-vector assembly needed, at any K.
+
+Measured accuracy (dense star-chain references, `test/densitymatrix.jl`;
+dense-backend values, same gates as the symmetric backend):
 the Liouville MPO is element-wise MACHINE ZERO against the dense Kronecker
-Liouvillian (SISBD + SIDBD, families split); Tr[ρ(t)] drifts at second order
-in δt (3.8e-3 → 9.4e-4 → 2.4e-4 for δt = 0.1/0.05/0.025 at t = 0.4); the
-evolution residual is the same two-site TDVP seeding crimp as the thermo-field
-route — at matched settings both routes agree to ~1e-3 (K=2) and sit at
-n-error 1e-2-level at K = 3 (current channel ~5e-2). Green's functions:
-G^< is machine exact on single-bath vacuum (1e-15 — the col-inserted state's
-evolution stays exactly representable), G^> carries the 2.5e-4 seeding drag;
-on the double-bath GF both routes share the same δt-flat budget (~2e-2 / 6e-2
-at t ≤ 0.2) and agree with each other to ≤ 2e-3.
+Liouvillian (SISBD + SIDBD, families split), and charge-non-conserving matrix
+elements are exactly 0; Tr[ρ(t)] drifts at second order in δt
+(3.2e-6 → 1.8e-7 → 1.1e-8 for δt = 0.1/0.05/0.025 at t = 0.4 — the symmetric
+backend sat at 3.8e-3 → 9.4e-4 → 2.4e-4); the evolution residual is the same
+two-site TDVP seeding crimp as the thermo-field route — at matched settings
+both routes agree to ~4e-4 (K=2 finite-β) and sit at n-error 1e-2-level at
+K = 3 (current channel ~5e-2). Green's functions: single-bath vacuum is
+machine exact on BOTH channels (1e-15 — the symmetric backend carried a 2.5e-4
+seeding drag on G^>); on the double-bath GF both routes share the same
+δt-flat budget (~2e-2 / 6e-2 at t ≤ 0.2) and agree with each other to ≤ 2e-3.
+Multi-sector models run ~9× faster per step (one sweep instead of one per
+sector); large-single-sector models (bond dimension in the hundreds) run
+~2–6× slower.
 
 ## Known limitations
 
@@ -171,10 +193,13 @@ envelope of the accuracy table above. Consequences: zero-temperature multi-mode
 baths and the thermal lesser function / `n_d(t)` / `J(t)` of the thermal
 impurity are not captured by the bare separable evolution — the greater
 function at finite temperature is fully validated (the a₂ branch seeds the
-cascade). A practical size limit: the plain fiducial's bond carries
-~4(K/2)² charge-bookkeeping labels (measured 400 at K = 10), which collides
-with the default D = 256 truncation — beyond K ≈ 6–8 the cap would cut charge
-sectors and rewrite the thermal weight distribution.
+cascade). A practical size limit of the THERMO-FIELD route: the plain
+fiducial's bond carries ~4(K/2)² charge-bookkeeping labels (measured 400 at
+K = 10), which collides with the default D = 256 truncation — beyond K ≈ 6–8
+the cap would cut charge sectors and rewrite the thermal weight distribution.
+The DENSITY-MATRIX route carries no charge labels (dense backend, 2026-12-10
+migration); the D cap there acts on the whole state, and K = 20-style thermal
+baths are limited only by cost, not by sector bookkeeping.
 
 ## Running tests
 
@@ -200,7 +225,9 @@ pins an incompatible TensorKit.
 Dependencies: `TensorKit` (0.17 stack via the ported engine), `DMRG` (dev path
 `../DMRG`, the Missile-level engine snapshot — the TensorKit 0.17 port with
 `MatrixAlgebraKit` and an `ExpExp` dependency, both dev'd from the Missile tree),
-`ImpurityModelBase` (dev path `../ImpurityModelBase`), `LinearAlgebra`.
+`FiniteMPSAlgorithms` (dev path `../../Meteor/FiniteMPSAlgorithms`, the dense
+backend of the dm route), `ImpurityModelBase` (dev path `../ImpurityModelBase`),
+`LinearAlgebra`.
 
 If the shared `~/.julia/environments/v1.10` pins an incompatible TensorKit,
 isolate Pkg operations: `JULIA_LOAD_PATH="@:@stdlib" julia --project=. -e '...'`.

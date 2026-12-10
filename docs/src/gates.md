@@ -27,28 +27,44 @@ thread).
 * **Liouville element anchor**: the vectorized MPO is compared element-wise
   against the dense Kronecker Liouvillian P(H⊗I − I⊗Hᵀ)Pᵀ in the interleaved
   site convention, SISBD and SIDBD, 300 charge-admissible pairs each —
-  **machine zero**, with the on-site/row/col families split and checked
-  individually. This pins the transposed col family, the negation, the
-  subchain propagation rule and the kink slot unions.
-* **ρ₀ static gate**: trace = 1, impurity occupations exact, per-mode thermal
-  occupations exact, Tr[ρ₀²] against the analytic product, vacuum and finite-β
-  and double-bath models.
+  **machine zero** (4.4e-16). Charge-non-conserving pairs must be EXACTLY 0:
+  the symmetric backend guaranteed this by tensor type; on the dense backend
+  it genuinely tests the rendered MPO. This pins the transposed col family,
+  the negation, the subchain propagation rule and the kink slot unions.
+* **Renderer cross-check**: the dense FSM renderer is compared against the
+  G2-anchored symmetric renderer on the TFD chain topologies (pairing
+  channels, :full-family strings, left kinks — the topologies the dm chain
+  never exercises), 1500 basis pairs per model, at machine precision.
+* **ρ₀ static gate**: trace = 1 (1e-15), impurity occupations exact, per-mode
+  thermal occupations exact, Tr[ρ₀²] against the analytic product, the
+  represented vector against the analytic interleaved vector (pins the local
+  basis order and the interleave), vacuum and finite-β and double-bath models.
+* **Lossless engine**: ρ₀ zero-padded to its full bond profile
+  (`FMA.changebond!`) and evolved with truncation-free TDVP2 reproduces
+  e^{−iHt}ρ₀e^{iHt} to 1e-14 (K = 1: three δt entries; K = 2: two) — the
+  former `DMRG.ExactMPS` + exact-exponentiation gate, re-expressed on the
+  dense backend where the FMA suite pins the same TDVP2 losslessness.
 * **Evolution anchor**: occupation/current vs exact dense ρ(t) = e^{−iHt}ρ₀e^{iHt}
   on the undoubled star chain, single bath (finite-β, vacuum), double bath,
   and a K = 3 vacuum class. The residual is the shared two-site TDVP seeding
   crimp (δt-flat, D-flat, matched by the thermo-field route at matched
   settings — the gates sit at the measured budgets and the cross-route
-  difference is the tight gate, ~1e-3).
-* **Trace conservation**: Tr[ρ(t)] drifts at second order in δt (ratios ≈ 4
-  under halving); sector weights are static by construction and Tr[ρ²] is
-  conserved exactly.
+  difference is the tight gate, 4.4e-16 / 3.6e-4 on the two single-bath
+  classes).
+* **Trace conservation**: Tr[ρ(t)]−1 is a fixed first-step offset, falling
+  ~16× per δt halving on the dense backend (3.2e-6 → 1.8e-7 → 1.1e-8 at
+  δt = 0.1/0.05/0.025); it doubles as the charge-drift diagnostic (the MPO
+  conserves charge element-wise, but truncation no longer has sector
+  protection).
+* **Cut entropies**: the direct Schmidt readout at bond 2s equals the cut SVD
+  of the dense vector (1e-15); every physical cut of ρ₀ is unentangled.
 * **GF anchors**: dense star-chain sandwich references for the spin-summed
-  greater/lesser functions. Single-bath vacuum: G^< machine exact (1e-15),
-  G^> 2.5e-4. Double bath: the evolved residual is δt-flat and matched by the
-  thermo-field route on the same model; the cross-route difference is gated at
-  2e-3 (measured 7.0e-4 / 4.9e-4). The t = 0 sandwiches are machine exact on
-  all four insertion channels — the wiring proof for the surgeries, strings,
-  sector pairing and weights.
+  greater/lesser functions, with a NEW t = 0 identity gate
+  (G^>(0) = −iΣ(1−n_σ), G^<(0) = +iΣn_σ, machine exact on all four insertion
+  channels — the wiring proof for the surgeries, strings and bra pairing).
+  Single-bath vacuum: both channels machine exact (1e-15). Double bath: the
+  evolved residual is δt-flat and matched by the thermo-field route on the
+  same model; the cross-route difference is gated at 2e-3 (measured 2.2e-5).
 
 ## What the gates deliberately do NOT claim
 

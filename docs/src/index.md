@@ -1,22 +1,26 @@
 # FermionicTCMPS
 
-Thermo-field chain-mapping solver for fermionic Anderson impurity models on a
-TensorKit U₁×U₁ symmetric tensor stack. The single-impurity Anderson model with
-a discrete fermionic bath is solved by real-time evolution with two-site TDVP,
-in one of two equivalent encodings:
+Thermo-field chain-mapping solver for fermionic Anderson impurity models. The
+single-impurity Anderson model with a discrete fermionic bath is solved by
+real-time evolution with two-site TDVP, in one of two equivalent encodings:
 
 * **Thermo-field route** — the bath is doubled per mode into interleaved
   `(a₁, a₂)` branch sites and the thermal bath is represented by the
-  Kohn–Santoro thermofield-double fiducial *pure state*.
+  Kohn–Santoro thermofield-double fiducial *pure state*; TensorKit U₁×U₁
+  symmetric tensors (sector-sum states).
 * **Density-matrix route** — no purification and no auxiliary modes: the
   thermal bath is the product of per-mode diagonal Gibbs matrices, and the
   density matrix itself is evolved under the Liouville equation on a
-  vectorized `(row, col)` chain.
+  vectorized `(row, col)` chain as ONE PLAIN DENSE MPS (FiniteMPSAlgorithms
+  backend — no sectors, no sector weights).
 
-Both routes share the same engine: finite-state-machine MPOs of the chain
-Hamiltonian, mechanical Jordan–Wigner bookkeeping inside a bosonic U₁×U₁
-symmetric representation, and the two-site TDVP2 sweep of the ported `DMRG`
-stack.
+Both routes share the same construction: finite-state-machine MPOs of the
+chain Hamiltonian and mechanical Jordan–Wigner bookkeeping (each route with
+its own subchain rule), rendered into symmetric Schur tensors (thermo-field,
+DMRG stack) or dense Schur tensors (density-matrix, FiniteMPSAlgorithms
+stack), and driven by two-site TDVP2 sweeps. The dm route's MPO shares the
+symmetric renderer's logical block matrices (`_site_blocks`), so the two
+renderers are pinned against each other by a dedicated gate.
 
 ```@contents
 Pages = ["thermofield.md", "densitymatrix.md", "conventions.md", "gates.md"]
@@ -54,10 +58,10 @@ APIs.
 
 | File | Content |
 |---|---|
-| `src/siteops.jl` | local operator tables, charges, parity machinery |
+| `src/siteops.jl` | local operator tables, charges, parity machinery, dense local basis |
 | `src/models.jl` | model types, thermofield couplings, chain specs |
-| `src/mpoconstruction.jl` | FSM MPO assembly (Schur tensors, channel slots) |
-| `src/states.jl` | sector-sum states, channel-entry MPS assembly |
-| `src/timeevo.jl` | TDVP2 driver and truncation defaults |
+| `src/mpoconstruction.jl` | FSM MPO assembly: shared logical blocks, symmetric + dense renderers |
+| `src/states.jl` | sector-sum states (thermo-field route), channel-entry MPS assembly |
+| `src/timeevo.jl` | TDVP2 drivers (DMRG + FMA backends) and truncation defaults |
 | `src/observables.jl` | thermo-field-route observables and GF sandwich |
-| `src/densitymatrix.jl` | density-matrix route end to end |
+| `src/densitymatrix.jl` | density-matrix route end to end (dense backend) |
