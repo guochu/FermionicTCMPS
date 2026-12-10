@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="420" font-family="sans-serif" font-size="13">
+<rect width="900" height="420" fill="white"/>
+<text x="450.0" y="20" text-anchor="middle" font-weight="bold">OSEE profiles: Gaussian (solid) vs dm-route MPS ×2 (dashed), Γ=0.1 K=3 β=10</text>
+<line x1="60" y1="190" x2="880" y2="190" stroke="black"/>
+<line x1="60" y1="30" x2="60" y2="190" stroke="black"/>
+<line x1="60.0" y1="190" x2="60.0" y2="194" stroke="black"/>
+<text x="60.0" y="208" text-anchor="middle">1.0</text>
+<line x1="265.0" y1="190" x2="265.0" y2="194" stroke="black"/>
+<text x="265.0" y="208" text-anchor="middle">2.0</text>
+<line x1="470.0" y1="190" x2="470.0" y2="194" stroke="black"/>
+<text x="470.0" y="208" text-anchor="middle">3.0</text>
+<line x1="675.0" y1="190" x2="675.0" y2="194" stroke="black"/>
+<text x="675.0" y="208" text-anchor="middle">4.0</text>
+<line x1="880.0" y1="190" x2="880.0" y2="194" stroke="black"/>
+<text x="880.0" y="208" text-anchor="middle">5.0</text>
+<line x1="56" y1="190.0" x2="60" y2="190.0" stroke="black"/>
+<text x="54" y="194.0" text-anchor="end">0.0</text>
+<line x1="56" y1="136.66666666666666" x2="60" y2="136.66666666666666" stroke="black"/>
+<text x="54" y="140.66666666666666" text-anchor="end">1.96</text>
+<line x1="56" y1="83.33333333333331" x2="60" y2="83.33333333333331" stroke="black"/>
+<text x="54" y="87.33333333333331" text-anchor="end">3.92</text>
+<line x1="56" y1="30.0" x2="60" y2="30.0" stroke="black"/>
+<text x="54" y="34.0" text-anchor="end">5.88</text>
+<text x="470.0" y="412" text-anchor="middle">t</text>
+<text x="16" y="110.0" text-anchor="middle" transform="rotate(-90 16 110.0)">OSEE</text>
+<polyline points="60.0,154.5 265.0,153.3 470.0,186.8 675.0,156.2 880.0,152.7" fill="none" stroke="#1f77b4" stroke-width="2"/>
+<polyline points="60.0,120.5 265.0,115.8 470.0,180.5 675.0,124.6 880.0,115.0" fill="none" stroke="#1f77b4" stroke-width="2" stroke-dasharray="6,4"/>
+<circle cx="60.0" cy="154.5" r="3" fill="#1f77b4"/>
+<circle cx="265.0" cy="153.3" r="3" fill="#1f77b4"/>
+<circle cx="470.0" cy="186.8" r="3" fill="#1f77b4"/>
+<circle cx="675.0" cy="156.2" r="3" fill="#1f77b4"/>
+<circle cx="880.0" cy="152.7" r="3" fill="#1f77b4"/>
+<line x1="70" y1="46" x2="110" y2="46" stroke="#1f77b4" stroke-width="2"/>
+<text x="116" y="50">cut s=1 (after site 2)</text>
+<polyline points="60.0,152.9 265.0,127.0 470.0,157.6 675.0,128.0 880.0,144.6" fill="none" stroke="#d62728" stroke-width="2"/>
+<polyline points="60.0,118.9 265.0,63.6 470.0,122.1 675.0,68.4 880.0,96.8" fill="none" stroke="#d62728" stroke-width="2" stroke-dasharray="6,4"/>
+<circle cx="60.0" cy="152.9" r="3" fill="#d62728"/>
+<circle cx="265.0" cy="127.0" r="3" fill="#d62728"/>
+<circle cx="470.0" cy="157.6" r="3" fill="#d62728"/>
+<circle cx="675.0" cy="128.0" r="3" fill="#d62728"/>
+<circle cx="880.0" cy="144.6" r="3" fill="#d62728"/>
+<line x1="70" y1="62" x2="110" y2="62" stroke="#d62728" stroke-width="2"/>
+<text x="116" y="66">cut s=2 (after site 4)</text>
+<polyline points="60.0,157.9 265.0,120.1 470.0,150.2 675.0,120.7 880.0,146.9" fill="none" stroke="#2ca02c" stroke-width="2"/>
+<polyline points="60.0,130.7 265.0,50.9 470.0,107.5 675.0,53.2 880.0,99.3" fill="none" stroke="#2ca02c" stroke-width="2" stroke-dasharray="6,4"/>
+<circle cx="60.0" cy="157.9" r="3" fill="#2ca02c"/>
+<circle cx="265.0" cy="120.1" r="3" fill="#2ca02c"/>
+<circle cx="470.0" cy="150.2" r="3" fill="#2ca02c"/>
+<circle cx="675.0" cy="120.7" r="3" fill="#2ca02c"/>
+<circle cx="880.0" cy="146.9" r="3" fill="#2ca02c"/>
+<line x1="70" y1="78" x2="110" y2="78" stroke="#2ca02c" stroke-width="2"/>
+<text x="116" y="82">cut s=3 (after site 6)</text>
+<polyline points="60.0,178.4 265.0,152.3 470.0,187.0 675.0,155.0 880.0,170.2" fill="none" stroke="#9467bd" stroke-width="2"/>
+<polyline points="60.0,169.7 265.0,114.6 470.0,181.1 675.0,122.2 880.0,147.1" fill="none" stroke="#9467bd" stroke-width="2" stroke-dasharray="6,4"/>
+<circle cx="60.0" cy="178.4" r="3" fill="#9467bd"/>
+<circle cx="265.0" cy="152.3" r="3" fill="#9467bd"/>
+<circle cx="470.0" cy="187.0" r="3" fill="#9467bd"/>
+<circle cx="675.0" cy="155.0" r="3" fill="#9467bd"/>
+<circle cx="880.0" cy="170.2" r="3" fill="#9467bd"/>
+<line x1="70" y1="94" x2="110" y2="94" stroke="#9467bd" stroke-width="2"/>
+<text x="116" y="98">cut s=4 (after site 8)</text>
+<polyline points="60.0,182.2 265.0,156.6 470.0,153.0 675.0,153.8 880.0,176.5" fill="none" stroke="#1f77b4" stroke-width="2"/>
+<polyline points="60.0,176.4 265.0,125.0 470.0,116.0 675.0,116.7 880.0,160.6" fill="none" stroke="#1f77b4" stroke-width="2" stroke-dasharray="6,4"/>
+<circle cx="60.0" cy="182.2" r="3" fill="#1f77b4"/>
+<circle cx="265.0" cy="156.6" r="3" fill="#1f77b4"/>
+<circle cx="470.0" cy="153.0" r="3" fill="#1f77b4"/>
+<circle cx="675.0" cy="153.8" r="3" fill="#1f77b4"/>
+<circle cx="880.0" cy="176.5" r="3" fill="#1f77b4"/>
+<line x1="70" y1="110" x2="110" y2="110" stroke="#1f77b4" stroke-width="2"/>
+<text x="116" y="114">cut s=5 (after site 10)</text>
+<polyline points="60.0,186.3 265.0,170.3 470.0,160.9 675.0,167.1 880.0,183.3" fill="none" stroke="#d62728" stroke-width="2"/>
+<polyline points="60.0,183.6 265.0,152.1 470.0,132.0 675.0,143.0 880.0,175.4" fill="none" stroke="#d62728" stroke-width="2" stroke-dasharray="6,4"/>
+<circle cx="60.0" cy="186.3" r="3" fill="#d62728"/>
+<circle cx="265.0" cy="170.3" r="3" fill="#d62728"/>
+<circle cx="470.0" cy="160.9" r="3" fill="#d62728"/>
+<circle cx="675.0" cy="167.1" r="3" fill="#d62728"/>
+<circle cx="880.0" cy="183.3" r="3" fill="#d62728"/>
+<line x1="70" y1="126" x2="110" y2="126" stroke="#d62728" stroke-width="2"/>
+<text x="116" y="130">cut s=6 (after site 12)</text>
+<line x1="60" y1="390" x2="880" y2="390" stroke="black"/>
+<line x1="60" y1="230" x2="60" y2="390" stroke="black"/>
+<line x1="60" y1="390.0" x2="880" y2="390.0" stroke="gray" stroke-dasharray="3,3"/>
+<line x1="56" y1="390.0" x2="60" y2="390.0" stroke="black"/>
+<text x="54" y="394.0" text-anchor="end">0.0</text>
+<line x1="56" y1="310.0" x2="60" y2="310.0" stroke="black"/>
+<text x="54" y="314.0" text-anchor="end">0.108</text>
+<line x1="56" y1="230.0" x2="60" y2="230.0" stroke="black"/>
+<text x="54" y="234.0" text-anchor="end">0.216</text>
+<text x="470.0" y="408" text-anchor="middle">t</text>
+<text x="16" y="310.0" text-anchor="middle" transform="rotate(-90 16 310.0)">Δ = MPS − 2×Gaussian</text>
+<polyline points="60.0,431.1 265.0,371.8 470.0,307.1 675.0,448.2 880.0,381.4" fill="none" stroke="#1f77b4" stroke-width="2"/>
+<polyline points="60.0,476.7 265.0,378.6 470.0,304.3 675.0,456.2 880.0,325.1" fill="none" stroke="#d62728" stroke-width="2"/>
+<polyline points="60.0,523.3 265.0,410.2 470.0,309.5 675.0,438.5 880.0,269.1" fill="none" stroke="#2ca02c" stroke-width="2"/>
+<polyline points="60.0,467.0 265.0,390.7 470.0,307.8 675.0,453.3 880.0,302.2" fill="none" stroke="#9467bd" stroke-width="2"/>
+<polyline points="60.0,443.9 265.0,437.0 470.0,386.4 675.0,367.3 880.0,322.1" fill="none" stroke="#1f77b4" stroke-width="2"/>
+<polyline points="60.0,416.8 265.0,432.6 470.0,395.2 675.0,355.0 880.0,354.4" fill="none" stroke="#d62728" stroke-width="2"/>
+</svg>
